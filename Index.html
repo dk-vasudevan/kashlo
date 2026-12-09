@@ -4730,7 +4730,7 @@
         const form =
           '<form id="lookupForm"><div class="formgrid">' + journal +
           '<div class="field"><label for="lookupName">' + (descriptions ? "Description" : "Category name") +
-          '</label><input id="lookupName"' + (descriptions ? ' autofocus' : '') + ' required maxlength="180" placeholder="' +
+          '</label><input id="lookupName"' + (descriptions ? ' autofocus autocomplete="off"' : '') + ' required maxlength="180" placeholder="' +
           (descriptions ? "For example, Freelance work" : "For example, Education") +
           '"></div>' + categoryField + (descriptions ? '<div class="field full" id="lookupDefaults"><div class="formgrid">' + descriptionDefaultFields("lookupDefault", type) + '</div></div>' : "") + '</div><div class="modal-footer">' + (descriptions ? '<button type="button" class="button outline" id="cancelDescription">Cancel</button>' : '') + '<button class="button" id="saveLookup" ' +
           (!loaded() ? "disabled" : "") + '>Add ' + (descriptions ? "description" : "category") +
