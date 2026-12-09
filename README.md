@@ -36,7 +36,9 @@ In **Manage → Descriptions**, add or edit a description to save its common amo
 
 In **Manage → Automatic entries**, create a monthly schedule with its first due date, journal, amount, category, payment details, and notes. Kashlo records due entries when opened or refreshed and catches up on missed months within the workbook year. Dates past a month's end use its last day. Generated transactions appear in **Review → Automatic entries** for acceptance, editing, or deletion. Pause, resume, edit, or remove schedules in Manage. Removing a schedule keeps its recorded transactions, and deleting a generated transaction does not recreate it for that month.
 
-New transactions save in the background, so you can add the next one immediately. The **Transaction saves** panel shows progress and keeps unconfirmed entries for review. Keep the app tab open until saves finish; queued details are kept only in that tab.
+Expense groups have their own status in **Review → Expense group review**. New groups start as Not started, their first saved payment makes them In progress, and you mark Completed when settled. Completed groups remain in reports and are hidden from new transaction choices until reopened.
+
+Transaction changes, Review decisions and statuses, saved choices, and monthly schedules save through one background queue. Submit a change and keep working while writes run one by one. **Background saves** shows progress and keeps unconfirmed changes for review; its details can be collapsed. Keep the app tab open until saves finish; queued details are kept only in that tab.
 
 On a phone, open the menu beside the logo to change pages. Tap **Details** on a transaction card for more information and available actions. Pull down from the top to refresh sheet data.
 

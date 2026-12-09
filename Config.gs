@@ -27,6 +27,8 @@ const FINANCE = Object.freeze({
   paymentMethods: ["Bank transfer", "Card", "UPI", "Cash"],
   dashboardSheet: "{year} Dashboard",
   reviewSheet: "{year} Review",
+  groupStatusesSheet: "Expense Group Status",
+  groupStatuses: ["Not started", "In progress", "Completed"],
   groupSummarySheet: "{year} Group Summary",
   // Only these generated cells participate in capacity-bound formula maintenance.
   formulaRanges: {

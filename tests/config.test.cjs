@@ -453,6 +453,7 @@ function fixture(overrides = {}) {
           "setReview",
           "bulkReview",
           "setMonthStatus",
+          "setGroupStatus",
           "createExpenseGroup",
           "managePaymentOption",
           "addPaymentType",
@@ -1308,8 +1309,8 @@ test("Overview, Transactions, and Investments edit and delete the selected journ
   element("#entryPaymentMethod").value = "Cash";
   await element("#entryForm").onsubmit({ preventDefault() {} });
   assert.equal(f.expense.cells[1][c.amount - 1], 88);
-  assert.match(element("#formError").textContent, /changed in the sheet/);
-  element("#cancelEntry").onclick();
+  assert.match(vm.runInContext('transactionSaves.find(job => job.status === "failed").error', browser), /changed in the sheet/);
+  assert.equal(element("#modalContainer").innerHTML, "");
   await vm.runInContext("refresh()", browser);
   for (const [view, type] of [
     ["overview", "expense"],
@@ -1524,6 +1525,7 @@ test("Manage owns group creation and confirmed removal clears tags while keeping
   assert.equal(vm.runInContext("state.view", browser), "payments");
   assert.equal(vm.runInContext("state.manageSection", browser), "groups");
   assert.match(element("#content").innerHTML, /Saved expense groups/);
+  element("#addExpenseGroup").onclick();
   element("#groupName").value = "Wedding";
   await element("#groupForm").onsubmit({ preventDefault() {} });
   assert.ok(f.context.getData().trips.includes("Wedding"));
@@ -1752,9 +1754,10 @@ test("payment UI manages optional accounts/apps without losing transaction field
     browser,
   );
   assert.equal(element("#monthSelect").hidden, true);
+  element("#addManagePaymentMethod").onclick();
   element("#managePaymentTypeName").value = "Wallet";
   await element("#manageSavePaymentType").onclick();
-  assert.equal(element("#paymentOptionType").value, "Wallet");
+  assert.equal(vm.runInContext("state.paymentOptionType", browser), "Wallet");
   assert.match(element("#content").innerHTML, /<h2>Wallet<\/h2>/);
   assert.ok(f.context.getData().config.paymentMethods.includes("Wallet"));
   for (const [method, name] of [
@@ -1762,17 +1765,15 @@ test("payment UI manages optional accounts/apps without losing transaction field
     ["Card", "Visa"],
     ["UPI", "PhonePe"],
   ]) {
+    element("#addManagePaymentAccount").onclick();
     element("#paymentOptionType").value = method;
     element("#paymentOptionType").onchange({ target: { value: method } });
     element("#paymentOptionName").value = name;
     await element("#paymentOptionForm").onsubmit({ preventDefault() {} });
     assert.ok(f.context.getData().paymentOptions[method].includes(name));
     assert.equal(element("#paymentOptionType").value, method);
-    assert.ok(
-      element("#content").innerHTML.includes(
-        `<option value="${method}" selected>`,
-      ),
-    );
+    assert.equal(vm.runInContext("state.paymentOptionType", browser), method);
+    assert.match(element("#content").innerHTML, /Add account \/ app/);
   }
   vm.runInContext('navigate("transactions"); openEntry()', browser);
   assert.doesNotMatch(
@@ -4473,7 +4474,7 @@ test("bulk Review UI confirms counts, sends notes and snapshot, and reuses reque
     })),
   };
   vm.runInContext(
-    'state.data = snapshot; state.view = "review"; render(); refresh = async () => {}; var calls = []; rpc = async (name, payload) => { calls.push({name,payload}); if (calls.length === 1) throw new Error("Network failure"); return {count:2}; };',
+    'state.data = snapshot; state.view = "review"; render(); refresh = async () => {}; var calls = []; rpc = async (name, payload) => { if(name === "getSubmissionStatus") return {status:"notStarted"}; calls.push({name,payload}); if (calls.length === 1) throw new Error("Network failure"); return {count:2}; };',
     browser,
   );
   assert.match(element("#content").innerHTML, /id="okayAll"/);
@@ -4490,9 +4491,9 @@ test("bulk Review UI confirms counts, sends notes and snapshot, and reuses reque
   assert.equal(element("#modalContainer").innerHTML, "");
   vm.runInContext('openBulkReview("delete", reviewRows());', browser);
   await element("#confirmBulk").onclick();
-  assert.match(element("#bulkError").textContent, /Network failure/);
-  assert.equal(element("#confirmBulk").disabled, false);
-  await element("#confirmBulk").onclick();
+  assert.match(vm.runInContext('transactionSaves.find(job => job.status === "failed").error', browser), /Network failure/);
+  vm.runInContext('reviewTransactionSave(transactionSaves.find(job => job.status === "failed"))', browser);
+  await element("#retryUnconfirmedSave").onclick();
   assert.equal(browser.calls[0].name, "bulkReview");
   assert.equal(
     browser.calls[0].payload.requestId,
@@ -7439,4 +7440,110 @@ test("automatic schedules normalize native sheet dates and serials and tolerate 
   const snapshot = api.getData();
   assert.equal(snapshot.automaticEntries[0].firstDate, "");
   assert.match(snapshot.automaticErrors[0], /first due date/);
+});
+
+test('group statuses initialize existing tags once, start new groups on save, and persist after deletion', () => {
+  const f = fixture(), api = f.context;
+  let data = api.getData();
+  const existing = data.trips[0];
+  assert.equal(data.groupStatuses.find(record => record.name === existing).status, 'In progress');
+  api.createExpenseGroup({ name: 'Sample event', requestId: crypto.randomUUID() });
+  data = api.getData();
+  assert.equal(data.groupStatuses.find(record => record.name === 'Sample event').status, 'Not started');
+  const request = { type: 'expense', description: 'Sample event payment', category: 'Food', amount: 15,
+    date: '2026-02-03', trip: 'Sample event', requestId: crypto.randomUUID() };
+  api.addTransaction(request); api.addTransaction(request);
+  data = api.getData();
+  assert.equal(data.groupStatuses.find(record => record.name === 'Sample event').status, 'In progress');
+  const entries = data.transactions.filter(entry => entry.trip === 'Sample event');
+  assert.equal(entries.length, 1);
+  api.deleteTransaction({ ...entries[0], confirmed: true, requestId: crypto.randomUUID() });
+  assert.equal(api.getData().groupStatuses.find(record => record.name === 'Sample event').status, 'In progress');
+  const sheet = f.sheets[f.config.groupStatusesSheet];
+  assert.equal(sheet.getRange(1, 1).getValues()[0][0], 'Expense group');
+  assert.equal(sheet.getRange(1, 2).getValues()[0][0], 'Status');
+});
+
+test('completed groups reject new assignments, retain existing tags during corrections, and can be reopened', () => {
+  const f = fixture(), api = f.context;
+  let data = api.getData();
+  const name = data.trips[0];
+  const complete = { name, previousStatus: 'In progress', status: 'Completed', requestId: crypto.randomUUID() };
+  api.setGroupStatus(complete); api.setGroupStatus(complete);
+  const input = { type: 'expense', description: 'Sample blocked payment', amount: 12, date: '2026-02-03',
+    category: 'Food', trip: name, requestId: crypto.randomUUID() };
+  assert.throws(() => api.addTransaction(input), /completed/);
+  assert.equal(api.getSubmissionStatus({ requestId: input.requestId, workspaceRevision: 1 }).status, 'notStarted');
+  const transaction = data.transactions.find(entry => entry.type === 'expense');
+  assert.throws(() => api.addTransaction({ ...input, row: transaction.row, fingerprint: transaction.fingerprint, requestId: crypto.randomUUID() }), /completed/);
+  api.updateTransaction({ ...transaction, amount: 65, requestId: crypto.randomUUID() });
+  data = api.getData();
+  assert.equal(data.transactions.find(entry => entry.type === 'expense').trip, name);
+  assert.equal(data.groupStatuses.find(record => record.name === name).status, 'Completed');
+  api.setGroupStatus({ name, previousStatus: 'Completed', status: 'Not started', requestId: crypto.randomUUID() });
+  assert.equal(api.getData().groupStatuses.find(record => record.name === name).status, 'Not started');
+  api.addTransaction({ ...input, requestId: crypto.randomUUID() });
+  assert.equal(api.getData().groupStatuses.find(record => record.name === name).status, 'In progress');
+});
+
+test('group status updates validate stale snapshots, workspace, permissions and allowed labels before writing', () => {
+  const f = fixture(), api = f.context, name = api.getData().trips[0];
+  for (const patch of [ { name: 'Missing sample group' }, { status: 'Other' }, { previousStatus: 'Not started' }, { workspaceRevision: -1 } ]) {
+    const input = { name, status: 'Completed', previousStatus: 'In progress', requestId: crypto.randomUUID(), ...patch };
+    assert.throws(() => api.setGroupStatus(input), /valid expense group|changed/);
+    assert.equal(api.getSubmissionStatus({ requestId: input.requestId, workspaceRevision: 1 }).status, 'notStarted');
+  }
+  f.setActiveEmail('someone@example.test');
+  assert.throws(() => api.setGroupStatus({ name, status: 'Completed', previousStatus: 'In progress', requestId: crypto.randomUUID() }), /private/);
+  assert.equal(f.getLockCount(), 0);
+});
+
+test('group renames preserve completion, including case-only edits, and removal clears metadata', () => {
+  const f = fixture(), api = f.context, name = api.getData().trips[0];
+  api.setGroupStatus({ name, previousStatus: 'In progress', status: 'Completed', requestId: crypto.randomUUID() });
+  for (const [oldName, newName] of [[name, 'Sample renamed event'], ['Sample renamed event', 'SAMPLE RENAMED EVENT']]) {
+    api.manageChoice({ kind: 'group', action: 'edit', name: oldName, newName, requestId: crypto.randomUUID() });
+    const data = api.getData();
+    assert.equal(data.groupStatuses.find(record => record.name === newName).status, 'Completed');
+    assert.equal(data.transactions.find(entry => entry.type === 'expense').trip, newName);
+  }
+  api.manageChoice({ kind: 'group', action: 'remove', name: 'SAMPLE RENAMED EVENT', confirmed: true, requestId: crypto.randomUUID() });
+  assert.equal(api.getData().groupStatuses.some(record => record.name === 'SAMPLE RENAMED EVENT'), false);
+  api.createExpenseGroup({ name: 'SAMPLE RENAMED EVENT', requestId: crypto.randomUUID() });
+  assert.equal(api.getData().groupStatuses.find(record => record.name === 'SAMPLE RENAMED EVENT').status, 'Not started');
+});
+
+test('single edits and bulk group assignments start groups and block completed destinations atomically', () => {
+  const f = fixture(), api = f.context;
+  api.createExpenseGroup({ name: 'Sample single edit event', requestId: crypto.randomUUID() });
+  let transaction = api.getData().transactions.find(entry => entry.type === 'expense');
+  api.updateTransaction({ ...transaction, trip: 'Sample single edit event', requestId: crypto.randomUUID() });
+  assert.equal(api.getData().groupStatuses.find(record => record.name === 'Sample single edit event').status, 'In progress');
+  api.createExpenseGroup({ name: 'Sample bulk event', requestId: crypto.randomUUID() });
+  transaction = api.getData().transactions.find(entry => entry.type === 'expense');
+  api.updateTransactions({ entries: [transaction], changes: { trip: 'Sample bulk event' }, confirmed: true, requestId: crypto.randomUUID() });
+  assert.equal(api.getData().groupStatuses.find(record => record.name === 'Sample bulk event').status, 'In progress');
+  api.setGroupStatus({ name: 'Sample single edit event', previousStatus: 'In progress', status: 'Completed', requestId: crypto.randomUUID() });
+  transaction = api.getData().transactions.find(entry => entry.type === 'expense');
+  const input = { entries: [transaction], changes: { trip: 'Sample single edit event', amount: 999 }, confirmed: true, requestId: crypto.randomUUID() };
+  assert.throws(() => api.updateTransactions(input), /completed/);
+  assert.equal(api.getData().transactions.find(entry => entry.type === 'expense').amount, transaction.amount);
+});
+
+test('automatic entries start active groups and skip completed groups without recording occurrence receipts', () => {
+  const f = fixture(), api = f.context;
+  api.getData(); api.automaticToday_ = () => '2026-01-23';
+  api.createExpenseGroup({ name: 'Sample schedule event', requestId: crypto.randomUUID() });
+  const description = api.getData().mappings.expense[0].description;
+  api.saveAutomaticEntry({ action: 'save', type: 'expense', description, amount: 19, category: 'Food',
+    trip: 'Sample schedule event', firstDate: '2026-01-23', requestId: crypto.randomUUID() });
+  let data = api.getData();
+  assert.equal(data.groupStatuses.find(record => record.name === 'Sample schedule event').status, 'In progress');
+  api.setGroupStatus({ name: 'Sample schedule event', previousStatus: 'In progress', status: 'Completed', requestId: crypto.randomUUID() });
+  api.automaticToday_ = () => '2026-02-23';
+  data = api.getData();
+  assert.equal(data.transactions.filter(entry => entry.trip === 'Sample schedule event').length, 1);
+  assert.match(data.automaticErrors.join(' '), /completed/);
+  const receipts = f.sheets[f.config.automaticRunsSheet].getRange(2, 1, 2, 2).getValues();
+  assert.equal(receipts[1][0], '');
 });

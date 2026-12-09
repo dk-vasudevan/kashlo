@@ -16,7 +16,7 @@ const snapshot = {
   mappings: { expense: [{ description: 'Sample meal', category: 'Food' }],
     income: [{ description: 'Sample salary', category: 'Salary' }],
     investment: [{ description: 'Sample fund', category: 'Investments' }] },
-  trips: ['Sample project'], paymentOptions: { Card: ['Sample card'], UPI: [], 'Bank transfer': [] },
+  trips: ['Sample project'], groupStatuses: [{ name: 'Sample project', status: 'Not started' }], paymentOptions: { Card: ['Sample card'], UPI: [], 'Bank transfer': [] },
   monthStatus: Array(12).fill('Not reviewed'),
   transactions: Array.from({ length: 30 }, (_, i) => ({
     type: 'expense', row: i + 2, fingerprint: 'fictional-' + i,
@@ -49,7 +49,36 @@ async function openApp(page) {
             if (method === 'saveAutomaticEntry' && args.action === 'save') {
               window.__snapshot.automaticEntries = [{ ...args, id: args.id || 'sample-created-schedule', active: true }];
             }
+            if (method === 'setMonthStatus') window.__snapshot.monthStatus[args.month - 1] = args.status;
+            if (method === 'setGroupStatus') {
+              window.__snapshot.groupStatuses = window.__snapshot.groupStatuses.filter(record => record.name !== args.name);
+              window.__snapshot.groupStatuses.push({ name: args.name, status: args.status });
+              result = { name: args.name, status: args.status, ok: true };
+            }
+            if (method === 'createExpenseGroup') {
+              window.__snapshot.trips.push(args.name);
+              window.__snapshot.groupStatuses.push({ name: args.name, status: 'Not started' });
+              result = { name: args.name, groups: window.__snapshot.trips, created: true };
+            }
+            if (method === 'addPaymentType') {
+              window.__snapshot.config.paymentMethods.push(args.name);
+              window.__snapshot.paymentOptions[args.name] = [];
+              result = { name: args.name, paymentMethods: window.__snapshot.config.paymentMethods,
+                paymentOptions: window.__snapshot.paymentOptions, created: true };
+            }
+            if (method === 'managePaymentOption') {
+              window.__snapshot.paymentOptions[args.method] ||= [];
+              window.__snapshot.paymentOptions[args.method].push(args.name);
+              result = { paymentOptions: window.__snapshot.paymentOptions, created: true };
+            }
+            if (method === 'addLookupOption') {
+              const category = args.newCategory || args.category || args.name;
+              if (!window.__snapshot.categories[args.type].includes(category)) window.__snapshot.categories[args.type].push(category);
+              if (args.kind === 'description') window.__snapshot.mappings[args.type].push({ description: args.name, category });
+            }
             if (method === 'addTransaction') {
+              const group = window.__snapshot.groupStatuses.find(record => record.name === args.trip);
+              if (group?.status === 'Not started') group.status = 'In progress';
               window.__snapshot.transactions.push({ ...args, row: window.__snapshot.transactions.length + 2,
                 amount: Number(args.amount), fingerprint: 'sample-new-' + args.requestId,
                 issues: [], decision: 'Pending', reviewNote: '', duplicateGroup: '' });
@@ -138,7 +167,7 @@ test('positive amounts are required and accessible errors clear after correction
   await expect(page.locator('dialog:modal')).toHaveCount(1);
 });
 
-test('editing still blocks dismissal until the pending request finishes', async ({ page }) => {
+test('an edit saves in the background without blocking the next draft or closing it later', async ({ page }) => {
   await navigate(page, 'transactions');
   const details = page.locator('[data-details-row="29"]');
   if (await details.isVisible()) await details.click();
@@ -146,16 +175,12 @@ test('editing still blocks dismissal until the pending request finishes', async 
   await page.locator('#entryAmount').fill('10');
   await page.evaluate(() => { __saveMode = 'pending'; });
   await page.locator('#saveEntry').click();
-  await expect(page.locator('#dialogBusy')).toBeVisible();
-  await expect(page.locator('dialog')).toHaveAttribute('closedby', 'none');
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape');
-  await page.locator('#cancelEntry').click();
-  await expect(page.locator('dialog:modal')).toHaveCount(1);
-  await page.evaluate(() => __pendingSave.failure({ message: 'Sample retryable failure' }));
-  await expect(page.locator('#dialogBusy')).toBeHidden();
-  await page.keyboard.press('Escape');
   await expect(page.locator('dialog:modal')).toHaveCount(0);
+  await fillEntry(page, 'Sample next draft', 15);
+  await page.evaluate(() => __pendingSave.success({ ok: true }));
+  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
+  await expect(page.locator('#entryDescription')).toHaveValue('Sample next draft');
+  await expect(page.locator('#entryAmount')).toHaveValue('15');
 });
 
 test('custom calendar commits only on checkmark and retains its native dialog', async ({ page }) => {
@@ -465,7 +490,7 @@ test('double submission is ignored and workspace settings wait for pending entri
     bindProfile();
     form.dispatchEvent(new Event('submit', { cancelable: true }));
   });
-  await expect(page.locator('#profileError')).toContainText('Finish or review pending transaction saves');
+  await expect(page.locator('#profileError')).toContainText('Finish or review pending saves');
   expect(await page.evaluate(() => __calls.some(c => c.method === 'saveWorkspaceSettings'))).toBe(false);
   await page.evaluate(() => __pendingSave.success({ ok: true }));
 });
@@ -562,9 +587,7 @@ test('monthly schedules have an editable form and automatic Review entries offer
   await page.locator('#automaticDetail').selectOption('Sample card');
   await page.evaluate(() => { __saveMode = 'pending'; });
   await page.locator('#automaticSave').click();
-  await expect(page.locator('#dialogBusy')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.locator('dialog:modal')).toHaveCount(1);
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
   await page.evaluate(() => { __saveMode = 'success'; __pendingSave.success({ ok: true }); });
   await expect(page.locator('dialog:modal')).toHaveCount(0);
   await expect(page.getByText('Sample meal · $19.00', { exact: true })).toBeVisible();
@@ -612,4 +635,379 @@ test('Automatic entries opens with existing schedules and missing dates', async 
   await page.locator('[data-auto-edit="0"]').click();
   await expect(page.locator('#automaticDescriptionTrigger')).toContainText('Sample monthly item');
   await expect(page.locator('#automaticFirstDate')).toHaveValue(date(23));
+});
+
+test('Manage search and Edit remain interactive after repeated dialog dismissal and refresh', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await navigate(page, 'payments');
+  const search = page.locator('#lookupSearch');
+  const edit = page.getByRole('button', { name: 'Edit Sample meal', exact: true });
+  for (const dismissal of ['cancel', 'close', 'escape', 'save', 'cancel']) {
+    await search.click();
+    await expect(search).toBeFocused();
+    await search.fill('meal');
+    await edit.click();
+    await expect(page.locator('#manageChoiceName')).toBeFocused();
+    if (dismissal === 'escape') await page.keyboard.press('Escape');
+    else if (dismissal === 'close') await page.locator('dialog .close').click();
+    else if (dismissal === 'save') await page.locator('#saveManageChoice').click();
+    else await page.locator('#cancelManageChoice').click();
+    await expect(page.locator('dialog:modal')).toHaveCount(0);
+    await search.click();
+    await expect(search).toBeFocused();
+    await search.fill('meal');
+  }
+  await page.locator('#refreshButton').click();
+  await expect(page.locator('#refreshButton')).toBeEnabled();
+  await search.click();
+  await expect(search).toBeFocused();
+  await edit.click();
+  await expect(page.locator('#manageChoiceName')).toBeFocused();
+});
+
+
+test('Descriptions starts with the searchable list and opens creation only on request', async ({ page }) => {
+  await navigate(page, 'payments');
+  await expect(page.locator('#lookupForm')).toHaveCount(0);
+  await expect(page.locator('#lookupSearch')).toBeVisible();
+  await page.locator('#lookupSearch').fill('meal');
+  const add = page.locator('#addDescription');
+  await add.click();
+  await expect(page.locator('#lookupName')).toBeFocused();
+  await expect(page.locator('#descriptionJournal')).toHaveValue('expense');
+  await page.locator('#lookupName').fill('Sample draft');
+  await page.locator('#lookupDefaultAmounts').fill('12, 25');
+  await page.locator('#descriptionJournal').selectOption('income');
+  await expect(page.locator('#lookupName')).toHaveValue('Sample draft');
+  await expect(page.locator('#lookupDefaultAmounts')).toHaveValue('12, 25');
+  await expect(page.locator('#lookupDefaultMethod')).toHaveCount(0);
+  await page.locator('#cancelLookup').click();
+  await expect(add).toBeFocused();
+  await expect(page.locator('#lookupSearch')).toHaveValue('meal');
+  await expect(page.locator('#lookupType')).toHaveValue('expense');
+  await expect(page.locator('#lookupForm')).toHaveCount(0);
+  expect(await page.evaluate(() => __calls.filter(call => call.method === 'addLookupOption').length)).toBe(0);
+  await add.click();
+  await expect(page.locator('#lookupName')).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await expect(add).toBeFocused();
+});
+
+test('Description popup saves each journal with defaults and supports creating a category', async ({ page }) => {
+  await navigate(page, 'payments');
+  for (const type of ['expense', 'income', 'investment']) {
+    await page.locator('#addDescription').click();
+    await page.locator('#descriptionJournal').selectOption(type);
+    await page.locator('#lookupName').fill('Sample new ' + type);
+    await page.locator('#lookupDefaultAmounts').fill('12, 25');
+    if (type === 'expense') {
+      await page.locator('#addLookupCategory').click();
+      await page.locator('#newLookupCategory').fill('Sample new category');
+      await page.locator('#lookupDefaultMethod').selectOption('Card');
+      await page.locator('#lookupDefaultDetail').selectOption('Sample card');
+    } else await page.locator('#lookupCategory').selectOption(type === 'income' ? 'Salary' : 'Investments');
+    await page.locator('#saveLookup').click();
+    await expect(page.locator('dialog:modal')).toHaveCount(0);
+    await expect(page.locator('#lookupType')).toHaveValue(type);
+    await expect(page.locator('.lookup-description').filter({ hasText: 'Sample new ' + type })).toBeVisible();
+    const call = await page.evaluate(() => __calls.filter(call => call.method === 'addLookupOption').at(-1));
+    expect(call.args.type).toBe(type);
+    expect(call.args.defaults.amounts).toEqual([12, 25]);
+    expect(call.args.defaults.paymentMethod).toBe(type === 'expense' ? 'Card' : '');
+  }
+  await page.locator('[data-manage="categories"]').click();
+  await expect(page.locator('#lookupForm')).toHaveCount(0);
+  await page.locator('#addCategory').click();
+  await page.locator('#lookupName').fill('Sample standalone category');
+  await page.locator('#saveLookup').click();
+  await expect(page.getByRole('button', { name: 'Edit Sample standalone category', exact: true })).toBeVisible();
+});
+
+test('Description creation queues immutable input and leaves the next form usable after failure', async ({ page }) => {
+  await navigate(page, 'payments');
+  await page.locator('#addDescription').click();
+  await page.locator('#lookupName').fill('Sample pending description');
+  await page.locator('#lookupCategory').selectOption('Food');
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  await page.locator('#saveLookup').click();
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
+  await page.locator('#addDescription').click();
+  await page.locator('#lookupName').fill('Sample next description');
+  await page.evaluate(() => __pendingSave.failure({ message: 'Sample save failure' }));
+  await expect(page.locator('#saveQueueContainer')).toContainText('1 need attention');
+  await expect(page.locator('#lookupName')).toHaveValue('Sample next description');
+  await page.locator('#cancelLookup').click();
+  await page.getByRole('button', { name: 'Review save', exact: true }).click();
+  await expect(page.locator('dialog:modal')).toContainText('Sample save failure');
+  await expect(page.locator('dialog:modal')).toContainText('Sample pending description');
+});
+
+test('Manage categories, groups, and payment choices open creation only from Add buttons', async ({ page }) => {
+  await navigate(page, 'payments');
+  for (const [section, trigger, input, cancel] of [
+    ['categories', '#addCategory', '#lookupName', '#cancelLookup'],
+    ['groups', '#addExpenseGroup', '#groupName', '#cancelGroup'],
+    ['payments', '#addManagePaymentMethod', '#managePaymentTypeName', '#cancelPaymentMethod'],
+    ['payments', '#addManagePaymentAccount', '#paymentOptionName', '#cancelPaymentAccount'],
+  ]) {
+    await page.locator('[data-manage="' + section + '"]').click();
+    await expect(page.locator(input)).toHaveCount(0);
+    await page.locator(trigger).click();
+    await expect(page.locator(input)).toBeFocused();
+    await page.locator(input).fill('Sample draft');
+    await page.locator(cancel).click();
+    await expect(page.locator('dialog:modal')).toHaveCount(0);
+    await expect(page.locator(trigger)).toBeFocused();
+    await page.locator(trigger).click();
+    await expect(page.locator(input)).toHaveValue('');
+    await page.keyboard.press('Escape');
+    await expect(page.locator(trigger)).toBeFocused();
+  }
+  expect(await page.evaluate(() => __calls.filter(call => ['addLookupOption', 'createExpenseGroup', 'addPaymentType', 'managePaymentOption'].includes(call.method)).length)).toBe(0);
+});
+
+test('Manage creation popups add categories, expense groups, methods, and accounts to their lists', async ({ page }) => {
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="categories"]').click();
+  await page.locator('#addCategory').click();
+  await page.locator('#categoryJournal').selectOption('income');
+  await page.locator('#lookupName').fill('Sample added category');
+  await page.locator('#saveLookup').click();
+  await expect(page.locator('#lookupType')).toHaveValue('income');
+  await expect(page.getByRole('button', { name: 'Edit Sample added category', exact: true })).toBeVisible();
+  await page.locator('[data-manage="groups"]').click();
+  await page.locator('#addExpenseGroup').click();
+  await page.locator('#groupName').fill('Sample new project');
+  await page.locator('#saveGroup').click();
+  await expect(page.getByRole('button', { name: 'Edit Sample new project', exact: true })).toBeVisible();
+  await page.locator('[data-manage="payments"]').click();
+  await page.locator('#addManagePaymentMethod').click();
+  await page.locator('#managePaymentTypeName').fill('Sample wallet');
+  await page.locator('#manageSavePaymentType').click();
+  await expect(page.getByRole('button', { name: 'Edit Sample wallet', exact: true })).toBeVisible();
+  await page.locator('#addManagePaymentAccount').click();
+  await expect(page.locator('#paymentOptionType')).toHaveValue('Sample wallet');
+  await page.locator('#paymentOptionName').fill('Sample account');
+  await page.locator('#addPaymentOption').click();
+  await expect(page.getByRole('button', { name: 'Edit Sample account', exact: true })).toBeVisible();
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
+  await page.locator('#addManagePaymentAccount').click();
+  await expect(page.locator('#paymentOptionType')).toHaveValue('Sample wallet');
+  await page.locator('#cancelPaymentAccount').click();
+});
+
+test('Manage creation queues each kind without blocking navigation or the next form', async ({ page }) => {
+  await navigate(page, 'payments');
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  for (const [section, trigger, input, save] of [
+    ['categories', '#addCategory', '#lookupName', '#saveLookup'],
+    ['groups', '#addExpenseGroup', '#groupName', '#saveGroup'],
+    ['payments', '#addManagePaymentMethod', '#managePaymentTypeName', '#manageSavePaymentType'],
+    ['payments', '#addManagePaymentAccount', '#paymentOptionName', '#addPaymentOption'],
+  ]) {
+    await page.locator('[data-manage="' + section + '"]').click();
+    await page.locator(trigger).click();
+    await page.locator(input).fill('Sample pending ' + section);
+    await page.locator(save).click();
+    await expect(page.locator('dialog:modal')).toHaveCount(0);
+  }
+  expect(await page.evaluate(() => __calls.filter(call => ['addLookupOption','createExpenseGroup','addPaymentType','managePaymentOption'].includes(call.method)).length)).toBe(1);
+  for (let i = 0; i < 4; i++) {
+    await expect.poll(() => page.evaluate(() => __calls.filter(call => ['addLookupOption','createExpenseGroup','addPaymentType','managePaymentOption'].includes(call.method)).length)).toBe(i + 1);
+    await page.evaluate(() => __pendingSave.success({ ok: true }));
+  }
+  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
+});
+
+test('Review edits group status and new-entry choices exclude completed groups while historical edits keep tags', async ({ page }) => {
+  await page.evaluate(() => {
+    state.data.trips = ['Sample active group', 'Sample new group', 'Sample completed group'];
+    state.data.groupStatuses = [
+      { name: 'Sample active group', status: 'In progress' },
+      { name: 'Sample new group', status: 'Not started' },
+      { name: 'Sample completed group', status: 'Completed' },
+    ];
+    state.data.transactions[0].trip = 'Sample completed group';
+    __snapshot = structuredClone(state.data);
+  });
+  await navigate(page, 'review');
+  await expect(page.getByRole('heading', { name: 'Monthly completeness' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Expense group review' })).toBeVisible();
+  const monthly = await page.locator('[aria-labelledby="monthlyReviewTitle"]').boundingBox();
+  const groups = await page.locator('[aria-labelledby="groupReviewTitle"]').boundingBox();
+  if (page.viewportSize().width >= 1000) {
+    expect(Math.abs(monthly.y - groups.y)).toBeLessThan(2);
+    expect(groups.x).toBeGreaterThanOrEqual(monthly.x + monthly.width);
+  } else {
+    expect(Math.abs(monthly.x - groups.x)).toBeLessThan(2);
+    expect(groups.y).toBeGreaterThanOrEqual(monthly.y + monthly.height);
+  }
+
+  const status = page.getByLabel('Status for expense group Sample active group', { exact: true });
+  await status.selectOption('Completed');
+  await expect(status).toBeEnabled();
+  const call = await page.evaluate(() => __calls.filter(call => call.method === 'setGroupStatus').at(-1));
+  expect(call.args).toMatchObject({ name: 'Sample active group', status: 'Completed', previousStatus: 'In progress' });
+  await page.locator('#newButton').click();
+  await expect(page.locator('#entryTrip option')).toHaveText(['No expense group', 'Sample new group']);
+  await page.locator('#cancelEntry').click();
+  await page.evaluate(() => openEntry(state.data.transactions[0]));
+  await expect(page.locator('#entryTrip')).toHaveValue('Sample completed group');
+  await expect(page.locator('#entryTrip option')).toHaveText(['No expense group', 'Sample new group', 'Sample completed group']);
+  await page.locator('#cancelEntry').click();
+  await status.selectOption('In progress');
+  await expect(status).toBeEnabled();
+  await page.locator('#newButton').click();
+  await expect(page.locator('#entryTrip option')).toHaveText(['No expense group', 'Sample active group', 'Sample new group']);
+  await page.locator('#cancelEntry').click();
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="groups"]').click();
+  await expect(page.locator('.reviewitem').filter({ hasText: 'Sample completed group' })).toContainText('Completed');
+});
+
+test('group review preserves the previous status on failure and updates status after a saved new transaction', async ({ page }) => {
+  await navigate(page, 'review');
+  const status = page.getByLabel('Status for expense group Sample project', { exact: true });
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  await status.selectOption('Completed');
+  await expect(status).toBeEnabled();
+  await page.evaluate(() => __pendingSave.failure({ message: 'Sample status failure' }));
+  await expect(status).toHaveValue('Not started');
+  await expect(status).toBeEnabled();
+  await page.evaluate(() => { __saveMode = 'success'; });
+  await fillEntry(page, 'Sample group payment', 25);
+  await page.locator('#saveEntry').click();
+  await expect(page.locator('#saveQueueContainer')).toContainText('Saved');
+  await expect(status).toHaveValue('In progress');
+});
+
+
+test('group and month status changes share an ordered queue while the next draft stays usable', async ({ page }) => {
+  await page.evaluate(() => {
+    __snapshot.trips.push('Sample second project');
+    __snapshot.groupStatuses.push({ name: 'Sample second project', status: 'Not started' });
+    state.data = structuredClone(__snapshot);
+    __saveMode = 'pending';
+  });
+  await navigate(page, 'review');
+  const first = page.getByLabel('Status for expense group Sample project', { exact: true });
+  const second = page.getByLabel('Status for expense group Sample second project', { exact: true });
+  await first.selectOption('Completed');
+  await second.selectOption('Completed');
+  await page.getByLabel('Record status for January', { exact: true }).selectOption('In progress');
+  await first.selectOption('In progress');
+  await expect(first).toBeEnabled(); await expect(second).toBeEnabled();
+  expect(await page.evaluate(() => state.saveBusy)).toBe(false);
+  expect(await page.evaluate(() => __calls.filter(call => ['setGroupStatus', 'setMonthStatus'].includes(call.method)).length)).toBe(1);
+  await fillEntry(page, 'Sample draft during status saves', 42);
+  for (let i = 0; i < 4; i++) {
+    await expect.poll(() => page.evaluate(() => __calls.filter(call => ['setGroupStatus', 'setMonthStatus'].includes(call.method)).length)).toBe(i + 1);
+    await page.evaluate(() => __pendingSave.success({ ok: true }));
+    await expect(page.locator('#entryDescription')).toHaveValue('Sample draft during status saves');
+  }
+  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
+  await expect(page.locator('#entryAmount')).toHaveValue('42');
+  const calls = await page.evaluate(() => __calls.filter(call => ['setGroupStatus', 'setMonthStatus'].includes(call.method)));
+  expect(calls.map(call => call.method)).toEqual(['setGroupStatus', 'setGroupStatus', 'setMonthStatus', 'setGroupStatus']);
+  expect(calls[3].args.previousStatus).toBe('Completed');
+  await page.locator('#cancelEntry').click();
+  await expect(first).toHaveValue('In progress');
+  await expect(second).toHaveValue('Completed');
+});
+
+test('mixed edit, confirmed deletion, and new transaction writes run one at a time', async ({ page }) => {
+  await page.evaluate(() => { __saveMode = 'pending'; openEntry(state.data.transactions[0]); });
+  await page.locator('#entryAmount').fill('51');
+  await page.locator('#saveEntry').click();
+  await page.evaluate(() => openDelete(state.data.transactions[1]));
+  expect(await page.evaluate(() => __calls.some(call => call.method === 'deleteTransaction'))).toBe(false);
+  await page.locator('#confirmDelete').click();
+  await fillEntry(page, 'Sample new queued purchase', 72);
+  await page.locator('#saveEntry').click();
+  const methods = ['updateTransaction', 'deleteTransaction', 'addTransaction'];
+  expect(await page.evaluate(methods => __calls.filter(call => methods.includes(call.method)).length, methods)).toBe(1);
+  for (let i = 0; i < 3; i++) {
+    await expect.poll(() => page.evaluate(methods => __calls.filter(call => methods.includes(call.method)).length, methods)).toBe(i + 1);
+    await page.evaluate(() => __pendingSave.success({ ok: true }));
+  }
+  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
+  const calls = await page.evaluate(methods => __calls.filter(call => methods.includes(call.method)), methods);
+  expect(calls.map(call => call.method)).toEqual(methods);
+  expect(calls[0].args.amount).toBe('51');
+  expect(calls[1].args).toMatchObject({ row: 3, confirmed: true, fingerprint: 'fictional-1' });
+  expect(calls[2].args.amount).toBe('72');
+});
+
+test('queued bulk payloads are immutable and unconfirmed writes never replay automatically', async ({ page }) => {
+  await page.evaluate(() => {
+    __saveMode = 'pending'; __receiptState = 'uncertain';
+    queueChange('setMonthStatus', { month: 1, status: 'Complete', requestId: 'sample-first-queued-request' }, 'Sample first status', { close: false });
+    const payload = { entries: [{ type: 'expense', row: 2, fingerprint: 'fictional-0' }], changes: { amount: 17, notes: 'Sample original note' }, confirmed: true, requestId: 'sample-bulk-queued-request' };
+    queueChange('updateTransactions', payload, 'Sample bulk edit', { close: false });
+    payload.entries[0].row = 99; payload.changes.amount = 999; payload.changes.notes = 'Later draft';
+  });
+  await page.evaluate(() => __pendingSave.failure({ message: 'Sample uncertain status write' }));
+  await expect.poll(() => page.evaluate(() => __calls.filter(call => call.method === 'updateTransactions').length)).toBe(1);
+  const bulk = await page.evaluate(() => __calls.find(call => call.method === 'updateTransactions').args);
+  expect(bulk.entries[0].row).toBe(2);
+  expect(bulk.changes).toEqual({ amount: 17, notes: 'Sample original note' });
+  await page.evaluate(() => __pendingSave.success({ ok: true }));
+  await expect(page.locator('#saveQueueContainer')).toContainText('1 need attention');
+  expect(await page.evaluate(() => __calls.filter(call => call.method === 'setMonthStatus').length)).toBe(1);
+  await page.getByRole('button', { name: 'Review save', exact: true }).click();
+  await expect(page.locator('dialog:modal')).toContainText('Sample uncertain status write');
+  await expect(page.locator('#retryUnconfirmedSave')).toHaveCount(0);
+});
+
+test('late inline creation updates choices without changing a replacement transaction form', async ({ page }) => {
+  await page.locator('#newButton').click();
+  await page.locator('#newEntryPaymentType').click();
+  await page.locator('#entryPaymentTypeName').fill('Sample deferred wallet');
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  await page.locator('#entrySavePaymentType').click();
+  await page.locator('#cancelEntry').click();
+  await fillEntry(page, 'Sample replacement draft', 63);
+  await page.locator('#entryPaymentMethod').selectOption('Cash');
+  await page.evaluate(() => __pendingSave.success({ ok: true }));
+  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
+  await expect(page.locator('#entryDescription')).toHaveValue('Sample replacement draft');
+  await expect(page.locator('#entryPaymentMethod')).toHaveValue('Cash');
+  await expect(page.locator('#entryAmount')).toHaveValue('63');
+});
+
+
+test('queued master saves do not reset a newer journal filter or draft', async ({ page }) => {
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="categories"]').click();
+  await page.locator('#addCategory').click();
+  await page.locator('#lookupName').fill('Sample queued expense category');
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  await page.locator('#saveLookup').click();
+  await page.locator('#lookupType').selectOption('income');
+  await page.locator('#addCategory').click();
+  await page.locator('#lookupName').fill('Sample newer income draft');
+  await page.evaluate(() => __pendingSave.success({ ok: true }));
+  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
+  await expect(page.locator('#lookupType')).toHaveValue('income');
+  await expect(page.locator('#categoryJournal')).toHaveValue('income');
+  await expect(page.locator('#lookupName')).toHaveValue('Sample newer income draft');
+});
+
+test('duplicate Manage submission is ignored without locking the replacement form', async ({ page }) => {
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="groups"]').click();
+  await page.locator('#addExpenseGroup').click();
+  await page.locator('#groupName').fill('Sample single group');
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  await page.locator('#groupForm').evaluate(form => {
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+  });
+  expect(await page.evaluate(() => __calls.filter(call => call.method === 'createExpenseGroup').length)).toBe(1);
+  await page.locator('#addExpenseGroup').click();
+  await page.locator('#groupName').fill('Sample next group draft');
+  await page.evaluate(() => __pendingSave.success({ ok: true }));
+  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
+  await expect(page.locator('#groupName')).toHaveValue('Sample next group draft');
+  expect(await page.evaluate(() => state.saveBusy)).toBe(false);
 });
