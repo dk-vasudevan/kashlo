@@ -2546,7 +2546,7 @@
       // invokers before opening, letting the native dialog restore them on close.
       document.addEventListener("click", event => {
         const trigger = event.target.closest?.(
-          '#newButton, #setupHelp, #addGroupExpense, #editSelectedTransactions, #deleteSelectedTransactions, #okayAll, #deleteAllDuplicates, [data-save-review], [data-edit-row], [data-delete-row], [data-correct], [data-delete], [data-manage-choice], [data-transaction-calendar], [data-transaction-multi], [data-searchable-choice], #addAutomaticEntry, [data-auto-edit], #addDescription');
+          '#newButton, #setupHelp, #addGroupExpense, #editSelectedTransactions, #deleteSelectedTransactions, #okayAll, #deleteAllDuplicates, [data-save-review], [data-edit-row], [data-delete-row], [data-correct], [data-delete], [data-manage-choice], [data-transaction-calendar], [data-transaction-multi], [data-searchable-choice], #addAutomaticEntry, [data-auto-edit], #addDescription, #addCategory, #addExpenseGroup, #addManagePaymentMethod, #addManagePaymentAccount');
         if (trigger && !trigger.disabled) trigger.focus({ preventScroll: true });
       }, true);
       // Keep calendar redraws in the same native dialog so the browser retains
@@ -4278,14 +4278,44 @@
         return result;
       }
 
+      function openManageAddDialog(title, markup, cancelId) {
+        showModalContent('<dialog class="modal" aria-labelledby="manageAddTitle"><div class="modal-head"><h1 id="manageAddTitle">' +
+          esc(title) + '</h1><button type="button" class="close" aria-label="Close dialog">×</button></div>' + markup + '</dialog>');
+        const close = () => { if (!state.saveBusy) closeModal(); };
+        $("#modalContainer .close").onclick = $("#" + cancelId).onclick = close;
+      }
+      function openGroupForm() {
+        if (state.saveBusy || !loaded()) return;
+        openManageAddDialog("Add expense group",
+          '<form id="groupForm"><div class="field"><label for="groupName">Expense group name</label>' +
+          '<input id="groupName" required autofocus autocomplete="off" maxlength="' + (settings()?.limits.groupNameLength || 100) +
+          '" placeholder="For example, Wedding or House construction"></div><div class="modal-footer"><button type="button" class="button outline" id="cancelGroup">Cancel</button>' +
+          '<button class="button" id="saveGroup">Add group</button></div><p class="formerror" id="groupError" role="alert"></p></form>', "cancelGroup");
+        let requestId = id();
+        $("#groupForm").onsubmit = async event => {
+          event.preventDefault();
+          if (state.saveBusy || !loaded()) return;
+          const name = $("#groupName").value.trim();
+          if (!name) { $("#groupError").textContent = "Enter a group name."; return; }
+          setSaveBusy(true);
+          const save = $("#saveGroup");
+          save.disabled = true;
+          $("#groupError").textContent = "";
+          try {
+            const result = await createGroup(name, requestId);
+            requestId = id();
+            closeModal(); render();
+            toast(result.created ? "Expense group added." : "This expense group already exists.");
+          } catch (error) {
+            $("#groupError").textContent = error.message +
+              " If the result is uncertain, refresh and check the saved groups before starting again.";
+          } finally { setSaveBusy(false); save.disabled = false; }
+        };
+      }
       function groupManager() {
         const groups = state.data?.trips || [];
         return '<div class="notice">An expense group connects payments for a wedding, home construction, a trip, or another purpose. Add or rename groups here, then select one when recording an expense. Renaming a group updates its tags on existing transactions. Removing a saved group also clears its tag from all matching transactions. The transactions and amounts are kept.</div>' +
-          '<div class="card"><form id="groupForm"><div class="field"><label for="groupName">Expense group name</label>' +
-          '<input id="groupName" required maxlength="' + (settings()?.limits.groupNameLength || 100) +
-          '" placeholder="For example, Wedding or House construction"></div>' +
-          '<div class="modal-footer"><button class="button" id="saveGroup" ' + (!loaded() ? 'disabled' : '') +
-          '>Add group</button></div><p class="formerror" id="groupError" role="alert"></p></form></div>' +
+          '<div class="cardhead automatic-heading"><h2>Expense groups</h2><button type="button" class="button" id="addExpenseGroup" aria-haspopup="dialog">+ Add expense group</button></div>' +
           '<div class="card" style="margin-top:23px"><div class="cardhead"><h2>Saved expense groups</h2><span class="pill">' +
           groups.length + ' saved</span></div>' + (groups.length ? groups.map(name =>
             '<div class="reviewitem"><span>' + esc(name) + '</span>' +
@@ -4691,7 +4721,7 @@
           $("#lookupError").textContent = "";
           try {
             const result = await rpc("addLookupOption", payload);
-            if (descriptions) { state.lookupType = payload.type; closeModal(); }
+            state.lookupType = payload.type; closeModal();
             await refresh();
             toast(
               result.created
@@ -4717,7 +4747,7 @@
       function lookupFormMarkup(descriptions, type) {
         const categories = state.data?.categories?.[type] || [];
         const journal =
-          '<div class="field"><label for="' + (descriptions ? 'descriptionJournal' : 'lookupType') + '">Journal</label><select id="' + (descriptions ? 'descriptionJournal' : 'lookupType') + '">' +
+          '<div class="field"><label for="' + (descriptions ? 'descriptionJournal' : 'categoryJournal') + '">Journal</label><select id="' + (descriptions ? 'descriptionJournal' : 'categoryJournal') + '">' +
           selectOptions(["expense", "income", "investment"], type) +
           "</select></div>";
         const categoryField = descriptions
@@ -4730,21 +4760,19 @@
         const form =
           '<form id="lookupForm"><div class="formgrid">' + journal +
           '<div class="field"><label for="lookupName">' + (descriptions ? "Description" : "Category name") +
-          '</label><input id="lookupName"' + (descriptions ? ' autofocus autocomplete="off"' : '') + ' required maxlength="180" placeholder="' +
+          '</label><input id="lookupName" autofocus autocomplete="off" required maxlength="180" placeholder="' +
           (descriptions ? "For example, Freelance work" : "For example, Education") +
-          '"></div>' + categoryField + (descriptions ? '<div class="field full" id="lookupDefaults"><div class="formgrid">' + descriptionDefaultFields("lookupDefault", type) + '</div></div>' : "") + '</div><div class="modal-footer">' + (descriptions ? '<button type="button" class="button outline" id="cancelDescription">Cancel</button>' : '') + '<button class="button" id="saveLookup" ' +
+          '"></div>' + categoryField + (descriptions ? '<div class="field full" id="lookupDefaults"><div class="formgrid">' + descriptionDefaultFields("lookupDefault", type) + '</div></div>' : "") + '</div><div class="modal-footer"><button type="button" class="button outline" id="cancelLookup">Cancel</button><button class="button" id="saveLookup" ' +
           (!loaded() ? "disabled" : "") + '>Add ' + (descriptions ? "description" : "category") +
           '</button></div><p class="formerror" id="lookupError" role="alert"></p></form>';
         return form;
       }
-      function openDescriptionForm() {
+      function openLookupForm(descriptions = true) {
         if (state.saveBusy || !loaded()) return;
-        showModalContent('<dialog class="modal" aria-labelledby="addDescriptionTitle"><div class="modal-head"><h1 id="addDescriptionTitle">Add description</h1><button type="button" class="close" aria-label="Close dialog">×</button></div>' +
-          lookupFormMarkup(true, state.lookupType) + '</dialog>');
-        const close = () => { if (!state.saveBusy) closeModal(); };
-        $("#cancelDescription").onclick = $("#modalContainer .close").onclick = close;
-        const journal = $("#descriptionJournal");
-        journal.onchange = () => {
+        openManageAddDialog(descriptions ? "Add description" : "Add category",
+          lookupFormMarkup(descriptions, state.lookupType), "cancelLookup");
+        const journal = $(descriptions ? "#descriptionJournal" : "#categoryJournal");
+        if (descriptions) journal.onchange = () => {
           const category = $("#lookupCategory").value;
           $("#lookupCategory").innerHTML = '<option value="">Choose a category</option>' +
             selectOptions(state.data.categories[journal.value] || [], category) + '<option value="__new__">+ Add a category</option>';
@@ -4758,7 +4786,7 @@
           prepareFormAccessibility($("#lookupDefaults"));
           bindDescriptionDefaults("lookupDefault");
         };
-        bindLookupForm(true, journal);
+        bindLookupForm(descriptions, journal);
         $("#lookupName").focus();
       }
       function lookupManager() {
@@ -4771,9 +4799,11 @@
           : categories.map((category) => ({ category }));
         return (
           '<div class="notice">Manage reusable choices for each journal. Removing a description or category clears that field from matching transactions and sends them to Review for correction. Amounts and other details stay unchanged.</div>' +
-          (descriptions ? '<div class="cardhead automatic-heading"><h2>Descriptions</h2><button type="button" class="button" id="addDescription" aria-haspopup="dialog">+ Add description</button></div><div class="field" style="margin-bottom:16px"><label for="lookupType">Journal</label><select id="lookupType">' + selectOptions(["expense", "income", "investment"], type) + '</select></div>' : '<div class="card">' + lookupFormMarkup(false, type) + '</div>') +
+          '<div class="cardhead automatic-heading"><h2>' + (descriptions ? 'Descriptions' : 'Categories') + '</h2><button type="button" class="button" id="' +
+          (descriptions ? 'addDescription' : 'addCategory') + '" aria-haspopup="dialog">+ Add ' + (descriptions ? 'description' : 'category') + '</button></div>' +
+          '<div class="field" style="margin-bottom:16px"><label for="lookupType">Journal</label><select id="lookupType">' + selectOptions(["expense", "income", "investment"], type) + '</select></div>' +
           '<div class="card" style="margin-top:23px"><div class="cardhead"><h2>' +
-          (descriptions ? "Saved descriptions" : "Categories") +
+          (descriptions ? "Saved descriptions" : "Saved categories") +
           '</h2><span class="pill" id="lookupSavedCount">' +
           entries.length +
           ' saved</span></div>' +
@@ -5081,17 +5111,45 @@
           }
         };
       }
+      function openPaymentMethodForm() {
+        if (state.saveBusy || !loaded()) return;
+        openManageAddDialog("Add payment method", '<div class="field"><label for="managePaymentTypeName">Payment method name</label><input id="managePaymentTypeName" autofocus autocomplete="off" maxlength="60" placeholder="For example, Wallet or Cheque"><small>Custom methods can be used on their own, or with an optional account / app.</small></div><p class="formerror" id="managePaymentTypeError" role="alert"></p><div class="modal-footer"><button type="button" class="button outline" id="cancelPaymentMethod">Cancel</button><button type="button" class="button" id="manageSavePaymentType">Add payment method</button></div>', "cancelPaymentMethod");
+        bindPaymentTypeCreator("manage", result => {
+          if (result.name !== "Cash") state.paymentOptionType = result.name;
+          closeModal(); render();
+        });
+      }
+      function openPaymentAccountForm() {
+        if (state.saveBusy || !loaded() || !namedPaymentMethods().length) return;
+        openManageAddDialog("Add account / app",
+          '<form id="paymentOptionForm"><div class="formgrid"><div class="field"><label for="paymentOptionType">Payment method</label><select id="paymentOptionType">' +
+          selectOptions(namedPaymentMethods(), state.paymentOptionType) +
+          '</select></div><div class="field"><label for="paymentOptionName">Payment account / app</label><input id="paymentOptionName" required autofocus autocomplete="off" maxlength="100" placeholder="For example, Example Bank savings"></div></div><div class="modal-footer"><button type="button" class="button outline" id="cancelPaymentAccount">Cancel</button><button class="button" id="addPaymentOption">Add account / app</button></div><p class="formerror" id="paymentOptionError" role="alert"></p></form>', "cancelPaymentAccount");
+        $("#paymentOptionType").onchange = event => { state.paymentOptionType = event.target.value; };
+        let requestId = id();
+        $("#paymentOptionForm").onsubmit = async event => {
+          event.preventDefault();
+          if (state.saveBusy || !loaded()) return;
+          setSaveBusy(true);
+          const save = $("#addPaymentOption");
+          save.disabled = true;
+          $("#paymentOptionError").textContent = "";
+          try {
+            await savePaymentOption("add", $("#paymentOptionType").value, $("#paymentOptionName").value, requestId);
+            requestId = id();
+            closeModal(); render();
+            toast("Payment account / app added.");
+          } catch (error) { $("#paymentOptionError").textContent = error.message; }
+          finally { setSaveBusy(false); save.disabled = false; }
+        };
+      }
       function payments() {
         if (!namedPaymentMethods().includes(state.paymentOptionType))
           state.paymentOptionType = namedPaymentMethods()[0] || "";
         return (
-          '<div class="notice"><strong>Payment method</strong> means how you paid: Bank transfer, Card, UPI, Cash, or Wallet. <strong>Payment account / app</strong> means the specific account, card, or app used. For example: Bank transfer → Example Bank savings; Card → Example credit card; UPI → Example UPI app. Cash needs no account or app. Add, edit, or remove either here. Removing a choice clears its matching payment fields in your sheet; transactions and amounts are kept.</div><div class="card" style="margin-bottom:23px"><h2>Add payment method</h2><div class="field">' +
-          paymentTypeFields("manage") +
-          '</div></div><div class="card"><form id="paymentOptionForm"><div class="formgrid"><div class="field"><label for="paymentOptionType">Payment method</label><select id="paymentOptionType">' +
-          selectOptions(namedPaymentMethods(), state.paymentOptionType) +
-          '</select></div><div class="field"><label for="paymentOptionName">Payment account / app</label><input id="paymentOptionName" required maxlength="100" placeholder="For example, Example Bank savings"></div></div><div class="modal-footer"><button class="button" id="addPaymentOption" ' +
-          (!loaded() || !namedPaymentMethods().length ? "disabled" : "") +
-          '>Add account / app</button></div><p class="formerror" id="paymentOptionError" role="alert"></p></form></div><div class="tripgrid" style="margin-top:23px">' +
+          '<div class="notice"><strong>Payment method</strong> means how you paid: Bank transfer, Card, UPI, Cash, or Wallet. <strong>Payment account / app</strong> means the specific account, card, or app used. For example: Bank transfer → Example Bank savings; Card → Example credit card; UPI → Example UPI app. Cash needs no account or app. Add, edit, or remove either here. Removing a choice clears its matching payment fields in your sheet; transactions and amounts are kept.</div><div class="cardhead automatic-heading"><h2>Payment methods</h2><div class="reviewactions"><button type="button" class="button" id="addManagePaymentMethod" aria-haspopup="dialog">+ Add payment method</button><button type="button" class="button outline" id="addManagePaymentAccount" aria-haspopup="dialog"' +
+          (!namedPaymentMethods().length ? ' disabled' : '') + '>+ Add account / app</button></div></div>' +
+          (!namedPaymentMethods().length ? '<p>Add a payment method other than Cash before adding an account or app.</p>' : '') + '<div class="tripgrid" style="margin-top:23px">' +
           paymentMethods()
             .map(
               (method) =>
@@ -5514,73 +5572,14 @@
               $(".lookup-list").scrollTop = 0;
             };
             filterDescriptions();
-          } else bindLookupForm(false, $("#lookupType"));
-          if ($("#addDescription")) $("#addDescription").onclick = openDescriptionForm;
+          }
+          if (state.manageSection === "descriptions") $("#addDescription").onclick = () => openLookupForm(true);
+          else $("#addCategory").onclick = () => openLookupForm(false);
         }
-        if (state.view === "payments" && state.manageSection === "groups") {
-          let requestId = id();
-          $("#groupForm").onsubmit = async event => {
-            event.preventDefault();
-            if (state.saveBusy || !loaded()) return;
-            const name = $("#groupName").value.trim();
-            if (!name) {
-              $("#groupError").textContent = "Enter a group name.";
-              return;
-            }
-            setSaveBusy(true);
-            $("#saveGroup").disabled = true;
-            $("#groupError").textContent = "";
-            try {
-              const result = await createGroup(name, requestId);
-              requestId = id();
-              render();
-              toast(result.created ? "Expense group added." : "This expense group already exists.");
-            } catch (error) {
-              $("#groupError").textContent = error.message +
-                " If the result is uncertain, refresh and check the saved groups before starting again.";
-            } finally {
-              setSaveBusy(false);
-              $("#saveGroup").disabled = false;
-            }
-          };
-        }
-        const paymentForm = $("#paymentOptionForm");
-        if (
-          state.view === "payments" &&
-          state.manageSection === "payments" &&
-          paymentForm
-        ) {
-          bindPaymentTypeCreator("manage", (result) => {
-            if (result.name !== "Cash") state.paymentOptionType = result.name;
-            render();
-          });
-          $("#paymentOptionType").value = state.paymentOptionType;
-          $("#paymentOptionType").onchange = (event) => {
-            state.paymentOptionType = event.target.value;
-          };
-          let requestId = id();
-          paymentForm.onsubmit = async (event) => {
-            event.preventDefault();
-            if (state.saveBusy || !loaded()) return;
-            setSaveBusy(true);
-            $("#addPaymentOption").disabled = true;
-            try {
-              await savePaymentOption(
-                "add",
-                $("#paymentOptionType").value,
-                $("#paymentOptionName").value,
-                requestId,
-              );
-              requestId = id();
-              render();
-              toast("Payment account / app added.");
-            } catch (error) {
-              $("#paymentOptionError").textContent = error.message;
-            } finally {
-              setSaveBusy(false);
-              $("#addPaymentOption").disabled = false;
-            }
-          };
+        if (state.view === "payments" && state.manageSection === "groups") $("#addExpenseGroup").onclick = openGroupForm;
+        if (state.view === "payments" && state.manageSection === "payments") {
+          $("#addManagePaymentMethod").onclick = openPaymentMethodForm;
+          $("#addManagePaymentAccount").onclick = openPaymentAccountForm;
         }
         // Identify records by journal and physical row rather than display index,
         // so sorting, searching, and the Overview limit cannot target a different entry.

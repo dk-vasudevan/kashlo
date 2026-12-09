@@ -1524,6 +1524,7 @@ test("Manage owns group creation and confirmed removal clears tags while keeping
   assert.equal(vm.runInContext("state.view", browser), "payments");
   assert.equal(vm.runInContext("state.manageSection", browser), "groups");
   assert.match(element("#content").innerHTML, /Saved expense groups/);
+  element("#addExpenseGroup").onclick();
   element("#groupName").value = "Wedding";
   await element("#groupForm").onsubmit({ preventDefault() {} });
   assert.ok(f.context.getData().trips.includes("Wedding"));
@@ -1752,9 +1753,10 @@ test("payment UI manages optional accounts/apps without losing transaction field
     browser,
   );
   assert.equal(element("#monthSelect").hidden, true);
+  element("#addManagePaymentMethod").onclick();
   element("#managePaymentTypeName").value = "Wallet";
   await element("#manageSavePaymentType").onclick();
-  assert.equal(element("#paymentOptionType").value, "Wallet");
+  assert.equal(vm.runInContext("state.paymentOptionType", browser), "Wallet");
   assert.match(element("#content").innerHTML, /<h2>Wallet<\/h2>/);
   assert.ok(f.context.getData().config.paymentMethods.includes("Wallet"));
   for (const [method, name] of [
@@ -1762,17 +1764,15 @@ test("payment UI manages optional accounts/apps without losing transaction field
     ["Card", "Visa"],
     ["UPI", "PhonePe"],
   ]) {
+    element("#addManagePaymentAccount").onclick();
     element("#paymentOptionType").value = method;
     element("#paymentOptionType").onchange({ target: { value: method } });
     element("#paymentOptionName").value = name;
     await element("#paymentOptionForm").onsubmit({ preventDefault() {} });
     assert.ok(f.context.getData().paymentOptions[method].includes(name));
     assert.equal(element("#paymentOptionType").value, method);
-    assert.ok(
-      element("#content").innerHTML.includes(
-        `<option value="${method}" selected>`,
-      ),
-    );
+    assert.equal(vm.runInContext("state.paymentOptionType", browser), method);
+    assert.match(element("#content").innerHTML, /Add account \/ app/);
   }
   vm.runInContext('navigate("transactions"); openEntry()', browser);
   assert.doesNotMatch(

@@ -49,6 +49,21 @@ async function openApp(page) {
             if (method === 'saveAutomaticEntry' && args.action === 'save') {
               window.__snapshot.automaticEntries = [{ ...args, id: args.id || 'sample-created-schedule', active: true }];
             }
+            if (method === 'createExpenseGroup') {
+              window.__snapshot.trips.push(args.name);
+              result = { name: args.name, groups: window.__snapshot.trips, created: true };
+            }
+            if (method === 'addPaymentType') {
+              window.__snapshot.config.paymentMethods.push(args.name);
+              window.__snapshot.paymentOptions[args.name] = [];
+              result = { name: args.name, paymentMethods: window.__snapshot.config.paymentMethods,
+                paymentOptions: window.__snapshot.paymentOptions, created: true };
+            }
+            if (method === 'managePaymentOption') {
+              window.__snapshot.paymentOptions[args.method] ||= [];
+              window.__snapshot.paymentOptions[args.method].push(args.name);
+              result = { paymentOptions: window.__snapshot.paymentOptions, created: true };
+            }
             if (method === 'addLookupOption') {
               const category = args.newCategory || args.category || args.name;
               if (!window.__snapshot.categories[args.type].includes(category)) window.__snapshot.categories[args.type].push(category);
@@ -663,7 +678,7 @@ test('Descriptions starts with the searchable list and opens creation only on re
   await expect(page.locator('#lookupName')).toHaveValue('Sample draft');
   await expect(page.locator('#lookupDefaultAmounts')).toHaveValue('12, 25');
   await expect(page.locator('#lookupDefaultMethod')).toHaveCount(0);
-  await page.locator('#cancelDescription').click();
+  await page.locator('#cancelLookup').click();
   await expect(add).toBeFocused();
   await expect(page.locator('#lookupSearch')).toHaveValue('meal');
   await expect(page.locator('#lookupType')).toHaveValue('expense');
@@ -698,7 +713,8 @@ test('Description popup saves each journal with defaults and supports creating a
     expect(call.args.defaults.paymentMethod).toBe(type === 'expense' ? 'Card' : '');
   }
   await page.locator('[data-manage="categories"]').click();
-  await expect(page.locator('#lookupForm')).toBeVisible();
+  await expect(page.locator('#lookupForm')).toHaveCount(0);
+  await page.locator('#addCategory').click();
   await page.locator('#lookupName').fill('Sample standalone category');
   await page.locator('#saveLookup').click();
   await expect(page.getByRole('button', { name: 'Edit Sample standalone category', exact: true })).toBeVisible();
@@ -711,7 +727,7 @@ test('Description popup keeps failed input and prevents closing during a save', 
   await page.locator('#lookupCategory').selectOption('Food');
   await page.evaluate(() => { __saveMode = 'pending'; });
   await page.locator('#saveLookup').click();
-  await page.locator('#cancelDescription').click();
+  await page.locator('#cancelLookup').click();
   await page.keyboard.press('Escape');
   await expect(page.locator('dialog:modal')).toHaveCount(1);
   await expect(page.locator('#saveLookup')).toBeDisabled();
@@ -720,7 +736,87 @@ test('Description popup keeps failed input and prevents closing during a save', 
   await expect(page.locator('#lookupName')).toHaveValue('Sample pending description');
   await expect(page.locator('#descriptionJournal')).toBeEnabled();
   await expect(page.locator('#saveLookup')).toBeEnabled();
-  await page.locator('#cancelDescription').click();
+  await page.locator('#cancelLookup').click();
   await page.locator('#lookupSearch').click();
   await expect(page.locator('#lookupSearch')).toBeFocused();
+});
+
+
+test('Manage categories, groups, and payment choices open creation only from Add buttons', async ({ page }) => {
+  await navigate(page, 'payments');
+  for (const [section, trigger, input, cancel] of [
+    ['categories', '#addCategory', '#lookupName', '#cancelLookup'],
+    ['groups', '#addExpenseGroup', '#groupName', '#cancelGroup'],
+    ['payments', '#addManagePaymentMethod', '#managePaymentTypeName', '#cancelPaymentMethod'],
+    ['payments', '#addManagePaymentAccount', '#paymentOptionName', '#cancelPaymentAccount'],
+  ]) {
+    await page.locator('[data-manage="' + section + '"]').click();
+    await expect(page.locator(input)).toHaveCount(0);
+    await page.locator(trigger).click();
+    await expect(page.locator(input)).toBeFocused();
+    await page.locator(input).fill('Sample draft');
+    await page.locator(cancel).click();
+    await expect(page.locator('dialog:modal')).toHaveCount(0);
+    await expect(page.locator(trigger)).toBeFocused();
+    await page.locator(trigger).click();
+    await expect(page.locator(input)).toHaveValue('');
+    await page.keyboard.press('Escape');
+    await expect(page.locator(trigger)).toBeFocused();
+  }
+  expect(await page.evaluate(() => __calls.filter(call => ['addLookupOption', 'createExpenseGroup', 'addPaymentType', 'managePaymentOption'].includes(call.method)).length)).toBe(0);
+});
+
+test('Manage creation popups add categories, expense groups, methods, and accounts to their lists', async ({ page }) => {
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="categories"]').click();
+  await page.locator('#addCategory').click();
+  await page.locator('#categoryJournal').selectOption('income');
+  await page.locator('#lookupName').fill('Sample added category');
+  await page.locator('#saveLookup').click();
+  await expect(page.locator('#lookupType')).toHaveValue('income');
+  await expect(page.getByRole('button', { name: 'Edit Sample added category', exact: true })).toBeVisible();
+  await page.locator('[data-manage="groups"]').click();
+  await page.locator('#addExpenseGroup').click();
+  await page.locator('#groupName').fill('Sample new project');
+  await page.locator('#saveGroup').click();
+  await expect(page.getByRole('button', { name: 'Edit Sample new project', exact: true })).toBeVisible();
+  await page.locator('[data-manage="payments"]').click();
+  await page.locator('#addManagePaymentMethod').click();
+  await page.locator('#managePaymentTypeName').fill('Sample wallet');
+  await page.locator('#manageSavePaymentType').click();
+  await expect(page.getByRole('button', { name: 'Edit Sample wallet', exact: true })).toBeVisible();
+  await page.locator('#addManagePaymentAccount').click();
+  await expect(page.locator('#paymentOptionType')).toHaveValue('Sample wallet');
+  await page.locator('#paymentOptionName').fill('Sample account');
+  await page.locator('#addPaymentOption').click();
+  await expect(page.getByRole('button', { name: 'Edit Sample account', exact: true })).toBeVisible();
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
+  await page.locator('#addManagePaymentAccount').click();
+  await expect(page.locator('#paymentOptionType')).toHaveValue('Sample wallet');
+  await page.locator('#cancelPaymentAccount').click();
+});
+
+test('Manage creation popups guard pending saves and preserve input after a failure', async ({ page }) => {
+  await navigate(page, 'payments');
+  for (const [section, trigger, input, save, cancel, error] of [
+    ['categories', '#addCategory', '#lookupName', '#saveLookup', '#cancelLookup', '#lookupError'],
+    ['groups', '#addExpenseGroup', '#groupName', '#saveGroup', '#cancelGroup', '#groupError'],
+    ['payments', '#addManagePaymentMethod', '#managePaymentTypeName', '#manageSavePaymentType', '#cancelPaymentMethod', '#managePaymentTypeError'],
+    ['payments', '#addManagePaymentAccount', '#paymentOptionName', '#addPaymentOption', '#cancelPaymentAccount', '#paymentOptionError'],
+  ]) {
+    await page.locator('[data-manage="' + section + '"]').click();
+    await page.locator(trigger).click();
+    await page.locator(input).fill('Sample pending name');
+    await page.evaluate(() => { __saveMode = 'pending'; });
+    await page.locator(save).click();
+    await page.locator(cancel).click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog:modal')).toHaveCount(1);
+    await expect(page.locator(save)).toBeDisabled();
+    await page.evaluate(() => __pendingSave.failure({ message: 'Sample save failure' }));
+    await expect(page.locator(error)).toContainText('Sample save failure');
+    await expect(page.locator(input)).toHaveValue('Sample pending name');
+    await expect(page.locator(save)).toBeEnabled();
+    await page.locator(cancel).click();
+  }
 });
