@@ -306,12 +306,19 @@
         margin: 0 auto;
         padding: 28px 38px 42px;
       }
+      html {
+        scroll-padding-top: 84px;
+      }
       .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: var(--canvas);
         display: flex;
         justify-content: space-between;
         align-items: center;
         gap: 16px;
-        padding-bottom: 27px;
+        padding: 12px 0;
         margin-bottom: 30px;
         border-bottom: 1px solid var(--line);
       }
@@ -328,6 +335,23 @@
         display: flex;
         align-items: center;
         gap: 10px;
+      }
+      .top-actions .header-action {
+        width: 44px;
+        height: 44px;
+        flex: 0 0 44px;
+        display: inline-grid;
+        place-items: center;
+        padding: 10px;
+      }
+      .header-action svg {
+        width: 22px;
+        height: 22px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
       }
       .iconbtn {
         border: 1px solid #343b3b;
@@ -1821,7 +1845,7 @@
           padding: 21px 17px 30px;
         }
         .topbar {
-          padding-bottom: 19px;
+          padding: 10px 0;
           margin-bottom: 25px;
           gap: 10px;
         }
@@ -2405,13 +2429,14 @@
           </div>
           <div class="top-actions">
             <button
-              class="iconbtn"
+              class="iconbtn header-action"
               id="refreshButton"
               aria-label="Refresh from Google Sheet"
+              title="Refresh from Google Sheet"
             >
-              ↻ Refresh</button
-            ><button class="button" id="newButton">
-              <span style="font-size: 19px">+</span> Add transaction
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 7a7 7 0 0 1 11.6-1L20 9M4 15l2.3 3A7 7 0 0 0 17.9 17"/></svg>
+            </button><button class="button header-action" id="newButton" aria-label="Add transaction" title="Add transaction">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
             </button>
           </div>
         </header>
@@ -5808,7 +5833,7 @@
         });
         state.loading = true;
         $("#refreshButton").disabled = true;
-        $("#refreshButton").textContent = "↻ Refreshing";
+        $("#refreshButton").setAttribute("aria-busy", "true");
         // Check the response shape before replacing state.data and revealing the live sheet link.
         try {
           const data = await rpc("getData");
@@ -5910,7 +5935,7 @@
           // Restore the refresh control regardless of whether the read succeeded.
           state.loading = false;
           $("#refreshButton").disabled = false;
-          $("#refreshButton").textContent = "↻ Refresh";
+          $("#refreshButton").setAttribute("aria-busy", "false");
           completeRefresh();
         }
       }

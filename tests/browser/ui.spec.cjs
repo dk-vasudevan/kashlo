@@ -1011,3 +1011,24 @@ test('duplicate Manage submission is ignored without locking the replacement for
   await expect(page.locator('#groupName')).toHaveValue('Sample next group draft');
   expect(await page.evaluate(() => state.saveBusy)).toBe(false);
 });
+
+test('header actions remain visible and usable after scrolling', async ({ page }) => {
+  await openApp(page);
+  await navigate(page, 'transactions');
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(() => page.locator('.topbar').evaluate(header => Math.round(header.getBoundingClientRect().top))).toBe(0);
+  const add = page.getByRole('button', { name: 'Add transaction', exact: true });
+  const refresh = page.getByRole('button', { name: 'Refresh from Google Sheet', exact: true });
+  await expect(add.locator('svg')).toBeVisible();
+  await expect(refresh.locator('svg')).toBeVisible();
+  for (const button of [add, refresh]) {
+    const box = await button.boundingBox();
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+  }
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(refresh.locator('svg')).toBeVisible();
+  await add.click();
+  await expect(page.locator('#entryForm')).toBeVisible();
+});
