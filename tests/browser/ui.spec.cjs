@@ -49,6 +49,11 @@ async function openApp(page) {
             if (method === 'saveAutomaticEntry' && args.action === 'save') {
               window.__snapshot.automaticEntries = [{ ...args, id: args.id || 'sample-created-schedule', active: true }];
             }
+            if (method === 'addLookupOption') {
+              const category = args.newCategory || args.category || args.name;
+              if (!window.__snapshot.categories[args.type].includes(category)) window.__snapshot.categories[args.type].push(category);
+              if (args.kind === 'description') window.__snapshot.mappings[args.type].push({ description: args.name, category });
+            }
             if (method === 'addTransaction') {
               window.__snapshot.transactions.push({ ...args, row: window.__snapshot.transactions.length + 2,
                 amount: Number(args.amount), fingerprint: 'sample-new-' + args.requestId,
@@ -640,4 +645,82 @@ test('Manage search and Edit remain interactive after repeated dialog dismissal 
   await expect(search).toBeFocused();
   await edit.click();
   await expect(page.locator('#manageChoiceName')).toBeFocused();
+});
+
+
+test('Descriptions starts with the searchable list and opens creation only on request', async ({ page }) => {
+  await navigate(page, 'payments');
+  await expect(page.locator('#lookupForm')).toHaveCount(0);
+  await expect(page.locator('#lookupSearch')).toBeVisible();
+  await page.locator('#lookupSearch').fill('meal');
+  const add = page.locator('#addDescription');
+  await add.click();
+  await expect(page.locator('#lookupName')).toBeFocused();
+  await expect(page.locator('#descriptionJournal')).toHaveValue('expense');
+  await page.locator('#lookupName').fill('Sample draft');
+  await page.locator('#lookupDefaultAmounts').fill('12, 25');
+  await page.locator('#descriptionJournal').selectOption('income');
+  await expect(page.locator('#lookupName')).toHaveValue('Sample draft');
+  await expect(page.locator('#lookupDefaultAmounts')).toHaveValue('12, 25');
+  await expect(page.locator('#lookupDefaultMethod')).toHaveCount(0);
+  await page.locator('#cancelDescription').click();
+  await expect(add).toBeFocused();
+  await expect(page.locator('#lookupSearch')).toHaveValue('meal');
+  await expect(page.locator('#lookupType')).toHaveValue('expense');
+  await expect(page.locator('#lookupForm')).toHaveCount(0);
+  expect(await page.evaluate(() => __calls.filter(call => call.method === 'addLookupOption').length)).toBe(0);
+  await add.click();
+  await expect(page.locator('#lookupName')).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await expect(add).toBeFocused();
+});
+
+test('Description popup saves each journal with defaults and supports creating a category', async ({ page }) => {
+  await navigate(page, 'payments');
+  for (const type of ['expense', 'income', 'investment']) {
+    await page.locator('#addDescription').click();
+    await page.locator('#descriptionJournal').selectOption(type);
+    await page.locator('#lookupName').fill('Sample new ' + type);
+    await page.locator('#lookupDefaultAmounts').fill('12, 25');
+    if (type === 'expense') {
+      await page.locator('#addLookupCategory').click();
+      await page.locator('#newLookupCategory').fill('Sample new category');
+      await page.locator('#lookupDefaultMethod').selectOption('Card');
+      await page.locator('#lookupDefaultDetail').selectOption('Sample card');
+    } else await page.locator('#lookupCategory').selectOption(type === 'income' ? 'Salary' : 'Investments');
+    await page.locator('#saveLookup').click();
+    await expect(page.locator('dialog:modal')).toHaveCount(0);
+    await expect(page.locator('#lookupType')).toHaveValue(type);
+    await expect(page.locator('.lookup-description').filter({ hasText: 'Sample new ' + type })).toBeVisible();
+    const call = await page.evaluate(() => __calls.filter(call => call.method === 'addLookupOption').at(-1));
+    expect(call.args.type).toBe(type);
+    expect(call.args.defaults.amounts).toEqual([12, 25]);
+    expect(call.args.defaults.paymentMethod).toBe(type === 'expense' ? 'Card' : '');
+  }
+  await page.locator('[data-manage="categories"]').click();
+  await expect(page.locator('#lookupForm')).toBeVisible();
+  await page.locator('#lookupName').fill('Sample standalone category');
+  await page.locator('#saveLookup').click();
+  await expect(page.getByRole('button', { name: 'Edit Sample standalone category', exact: true })).toBeVisible();
+});
+
+test('Description popup keeps failed input and prevents closing during a save', async ({ page }) => {
+  await navigate(page, 'payments');
+  await page.locator('#addDescription').click();
+  await page.locator('#lookupName').fill('Sample pending description');
+  await page.locator('#lookupCategory').selectOption('Food');
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  await page.locator('#saveLookup').click();
+  await page.locator('#cancelDescription').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog:modal')).toHaveCount(1);
+  await expect(page.locator('#saveLookup')).toBeDisabled();
+  await page.evaluate(() => __pendingSave.failure({ message: 'Sample save failure' }));
+  await expect(page.locator('#lookupError')).toContainText('Sample save failure');
+  await expect(page.locator('#lookupName')).toHaveValue('Sample pending description');
+  await expect(page.locator('#descriptionJournal')).toBeEnabled();
+  await expect(page.locator('#saveLookup')).toBeEnabled();
+  await page.locator('#cancelDescription').click();
+  await page.locator('#lookupSearch').click();
+  await expect(page.locator('#lookupSearch')).toBeFocused();
 });

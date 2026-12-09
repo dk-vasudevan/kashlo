@@ -1449,6 +1449,7 @@
         gap: 15px;
         margin-bottom: 26px;
       }
+      .modal h1,
       .modal h2 {
         font-size: 27px;
         letter-spacing: -1px;
@@ -2545,7 +2546,7 @@
       // invokers before opening, letting the native dialog restore them on close.
       document.addEventListener("click", event => {
         const trigger = event.target.closest?.(
-          '#newButton, #setupHelp, #addGroupExpense, #editSelectedTransactions, #deleteSelectedTransactions, #okayAll, #deleteAllDuplicates, [data-save-review], [data-edit-row], [data-delete-row], [data-correct], [data-delete], [data-manage-choice], [data-transaction-calendar], [data-transaction-multi], [data-searchable-choice], #addAutomaticEntry, [data-auto-edit]');
+          '#newButton, #setupHelp, #addGroupExpense, #editSelectedTransactions, #deleteSelectedTransactions, #okayAll, #deleteAllDuplicates, [data-save-review], [data-edit-row], [data-delete-row], [data-correct], [data-delete], [data-manage-choice], [data-transaction-calendar], [data-transaction-multi], [data-searchable-choice], #addAutomaticEntry, [data-auto-edit], #addDescription');
         if (trigger && !trigger.disabled) trigger.focus({ preventScroll: true });
       }, true);
       // Keep calendar redraws in the same native dialog so the browser retains
@@ -4639,13 +4640,84 @@
         return { amounts, paymentMethod: $("#" + prefix + "Method")?.value || "",
           paymentDetail: $("#" + prefix + "Detail")?.value || "" };
       }
-      function lookupManager() {
-        const type = state.lookupType,
-          descriptions = state.manageSection === "descriptions",
-          categories = state.data?.categories?.[type] || [],
-          mappings = state.data?.mappings?.[type] || [];
+      function bindLookupForm(descriptions, journal) {
+        if (descriptions) {
+          bindDescriptionDefaults("lookupDefault");
+          $("#lookupCategory").onchange = () => {
+            const creating = $("#lookupCategory").value === "__new__";
+            $("#newLookupCategoryField").hidden = !creating;
+            $("#newLookupCategory").required = creating;
+            $("#addLookupCategory")?.setAttribute(
+              "aria-expanded",
+              String(creating),
+            );
+          };
+          $("#addLookupCategory").onclick = () => {
+            if (state.saveBusy) return;
+            $("#lookupCategory").value = "__new__";
+            $("#lookupCategory").onchange();
+            $("#newLookupCategory").focus();
+          };
+        }
+        $("#lookupForm").onsubmit = async (event) => {
+          event.preventDefault();
+          if (state.saveBusy || !loaded()) return;
+          const payload = {
+            kind: descriptions ? "description" : "category",
+            type: journal.value,
+            name: $("#lookupName").value,
+            requestId: id(),
+          };
+          if (descriptions) {
+            try { payload.defaults = readDescriptionDefaults("lookupDefault"); }
+            catch (error) { $("#lookupError").textContent = error.message; return; }
+            payload.category = $("#lookupCategory").value;
+            payload.newCategory =
+              payload.category === "__new__"
+                ? $("#newLookupCategory").value
+                : "";
+          }
+          if (
+            !payload.name.trim() ||
+            (payload.category === "__new__" && !payload.newCategory.trim())
+          ) {
+            $("#lookupError").textContent =
+              "Enter a name for each required field.";
+            return;
+          }
+          setSaveBusy(true);
+          $("#saveLookup").disabled = true;
+          journal.disabled = true;
+          $("#lookupError").textContent = "";
+          try {
+            const result = await rpc("addLookupOption", payload);
+            if (descriptions) { state.lookupType = payload.type; closeModal(); }
+            await refresh();
+            toast(
+              result.created
+                ? "Saved to your sheet. Ready for new transactions."
+                : "This choice already exists.",
+            );
+          } catch (error) {
+            if ($("#lookupError"))
+              $("#lookupError").textContent = error.message;
+            else toast(error.message, true);
+          } finally {
+            setSaveBusy(false);
+            if (
+              state.view === "payments" &&
+              state.manageSection !== "payments"
+            ) {
+              if ($("#saveLookup")) $("#saveLookup").disabled = false;
+              if (journal.isConnected !== false) journal.disabled = false;
+            }
+          }
+        };
+      }
+      function lookupFormMarkup(descriptions, type) {
+        const categories = state.data?.categories?.[type] || [];
         const journal =
-          '<div class="field"><label for="lookupType">Journal</label><select id="lookupType">' +
+          '<div class="field"><label for="' + (descriptions ? 'descriptionJournal' : 'lookupType') + '">Journal</label><select id="' + (descriptions ? 'descriptionJournal' : 'lookupType') + '">' +
           selectOptions(["expense", "income", "investment"], type) +
           "</select></div>";
         const categoryField = descriptions
@@ -4656,21 +4728,52 @@
             '</div><div class="field full" id="newLookupCategoryField" hidden><label for="newLookupCategory">New category</label><input id="newLookupCategory" maxlength="180"><small>The category and description will be saved together.</small></div>'
           : "";
         const form =
-          '<div class="card"><form id="lookupForm"><div class="formgrid">' + journal +
+          '<form id="lookupForm"><div class="formgrid">' + journal +
           '<div class="field"><label for="lookupName">' + (descriptions ? "Description" : "Category name") +
-          '</label><input id="lookupName" required maxlength="180" placeholder="' +
+          '</label><input id="lookupName"' + (descriptions ? ' autofocus' : '') + ' required maxlength="180" placeholder="' +
           (descriptions ? "For example, Freelance work" : "For example, Education") +
-          '"></div>' + categoryField + (descriptions ? descriptionDefaultFields("lookupDefault", type) : "") + '</div><div class="modal-footer"><button class="button" id="saveLookup" ' +
+          '"></div>' + categoryField + (descriptions ? '<div class="field full" id="lookupDefaults"><div class="formgrid">' + descriptionDefaultFields("lookupDefault", type) + '</div></div>' : "") + '</div><div class="modal-footer">' + (descriptions ? '<button type="button" class="button outline" id="cancelDescription">Cancel</button>' : '') + '<button class="button" id="saveLookup" ' +
           (!loaded() ? "disabled" : "") + '>Add ' + (descriptions ? "description" : "category") +
-          '</button></div><p class="formerror" id="lookupError" role="alert"></p></form></div>';
+          '</button></div><p class="formerror" id="lookupError" role="alert"></p></form>';
+        return form;
+      }
+      function openDescriptionForm() {
+        if (state.saveBusy || !loaded()) return;
+        showModalContent('<dialog class="modal" aria-labelledby="addDescriptionTitle"><div class="modal-head"><h1 id="addDescriptionTitle">Add description</h1><button type="button" class="close" aria-label="Close dialog">×</button></div>' +
+          lookupFormMarkup(true, state.lookupType) + '</dialog>');
+        const close = () => { if (!state.saveBusy) closeModal(); };
+        $("#cancelDescription").onclick = $("#modalContainer .close").onclick = close;
+        const journal = $("#descriptionJournal");
+        journal.onchange = () => {
+          const category = $("#lookupCategory").value;
+          $("#lookupCategory").innerHTML = '<option value="">Choose a category</option>' +
+            selectOptions(state.data.categories[journal.value] || [], category) + '<option value="__new__">+ Add a category</option>';
+          $("#lookupCategory").onchange();
+          const amounts = $("#lookupDefaultAmounts").value;
+          const method = $("#lookupDefaultMethod")?.value || "";
+          const detail = $("#lookupDefaultDetail")?.value || "";
+          $("#lookupDefaults").innerHTML = '<div class="formgrid">' + descriptionDefaultFields("lookupDefault", journal.value,
+            { amounts: [], paymentMethod: method, paymentDetail: detail }) + '</div>';
+          $("#lookupDefaultAmounts").value = amounts;
+          prepareFormAccessibility($("#lookupDefaults"));
+          bindDescriptionDefaults("lookupDefault");
+        };
+        bindLookupForm(true, journal);
+        $("#lookupName").focus();
+      }
+      function lookupManager() {
+        const type = state.lookupType,
+          descriptions = state.manageSection === "descriptions",
+          categories = state.data?.categories?.[type] || [],
+          mappings = state.data?.mappings?.[type] || [];
         const entries = descriptions
           ? [...mappings].sort((a, b) => a.description.localeCompare(b.description, settings()?.locale, { sensitivity: "base", numeric: true }))
           : categories.map((category) => ({ category }));
         return (
           '<div class="notice">Manage reusable choices for each journal. Removing a description or category clears that field from matching transactions and sends them to Review for correction. Amounts and other details stay unchanged.</div>' +
-          form +
+          (descriptions ? '<div class="cardhead automatic-heading"><h2>Descriptions</h2><button type="button" class="button" id="addDescription" aria-haspopup="dialog">+ Add description</button></div><div class="field" style="margin-bottom:16px"><label for="lookupType">Journal</label><select id="lookupType">' + selectOptions(["expense", "income", "investment"], type) + '</select></div>' : '<div class="card">' + lookupFormMarkup(false, type) + '</div>') +
           '<div class="card" style="margin-top:23px"><div class="cardhead"><h2>' +
-          (descriptions ? "Descriptions" : "Categories") +
+          (descriptions ? "Saved descriptions" : "Categories") +
           '</h2><span class="pill" id="lookupSavedCount">' +
           entries.length +
           ' saved</span></div>' +
@@ -5392,7 +5495,6 @@
             render();
           };
           if (state.manageSection === "descriptions") {
-            bindDescriptionDefaults("lookupDefault");
             const search = $("#lookupSearch");
             const filterDescriptions = () => {
               const query = search.value.trim().toLowerCase();
@@ -5412,76 +5514,8 @@
               $(".lookup-list").scrollTop = 0;
             };
             filterDescriptions();
-            $("#lookupCategory").onchange = () => {
-              const creating = $("#lookupCategory").value === "__new__";
-              $("#newLookupCategoryField").hidden = !creating;
-              $("#newLookupCategory").required = creating;
-              $("#addLookupCategory")?.setAttribute(
-                "aria-expanded",
-                String(creating),
-              );
-            };
-            $("#addLookupCategory").onclick = () => {
-              if (state.saveBusy) return;
-              $("#lookupCategory").value = "__new__";
-              $("#lookupCategory").onchange();
-              $("#newLookupCategory").focus();
-            };
-          }
-          $("#lookupForm").onsubmit = async (event) => {
-            event.preventDefault();
-            if (state.saveBusy || !loaded()) return;
-            const descriptions = state.manageSection === "descriptions";
-            const payload = {
-              kind: descriptions ? "description" : "category",
-              type: state.lookupType,
-              name: $("#lookupName").value,
-              requestId: id(),
-            };
-            if (descriptions) {
-              try { payload.defaults = readDescriptionDefaults("lookupDefault"); }
-              catch (error) { $("#lookupError").textContent = error.message; return; }
-              payload.category = $("#lookupCategory").value;
-              payload.newCategory =
-                payload.category === "__new__"
-                  ? $("#newLookupCategory").value
-                  : "";
-            }
-            if (
-              !payload.name.trim() ||
-              (payload.category === "__new__" && !payload.newCategory.trim())
-            ) {
-              $("#lookupError").textContent =
-                "Enter a name for each required field.";
-              return;
-            }
-            setSaveBusy(true);
-            $("#saveLookup").disabled = true;
-            $("#lookupType").disabled = true;
-            $("#lookupError").textContent = "";
-            try {
-              const result = await rpc("addLookupOption", payload);
-              await refresh();
-              toast(
-                result.created
-                  ? "Saved to your sheet. Ready for new transactions."
-                  : "This choice already exists.",
-              );
-            } catch (error) {
-              if (state.view === "payments")
-                $("#lookupError").textContent = error.message;
-              else toast(error.message, true);
-            } finally {
-              setSaveBusy(false);
-              if (
-                state.view === "payments" &&
-                state.manageSection !== "payments"
-              ) {
-                if ($("#saveLookup")) $("#saveLookup").disabled = false;
-                $("#lookupType").disabled = false;
-              }
-            }
-          };
+          } else bindLookupForm(false, $("#lookupType"));
+          if ($("#addDescription")) $("#addDescription").onclick = openDescriptionForm;
         }
         if (state.view === "payments" && state.manageSection === "groups") {
           let requestId = id();
