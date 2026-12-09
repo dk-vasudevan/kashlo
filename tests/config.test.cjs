@@ -7547,3 +7547,35 @@ test('automatic entries start active groups and skip completed groups without re
   const receipts = f.sheets[f.config.automaticRunsSheet].getRange(2, 1, 2, 2).getValues();
   assert.equal(receipts[1][0], '');
 });
+
+test('transaction form preferences default on and persist without changing workbook data', () => {
+  const f = fixture(), api = f.context;
+  const snapshot = api.getData();
+  assert.deepEqual(JSON.parse(JSON.stringify(snapshot.transactionFormOptions)), { payments: true, groups: true, notes: true });
+  const before = JSON.stringify(Object.fromEntries(Object.entries(f.sheets).map(([name, sheet]) => [name, sheet.cells])));
+  const input = { requestId: 'form_options_save', workspaceRevision: snapshot.workspaceRevision, options: { payments: false, groups: false, notes: false } };
+  assert.equal(api.saveTransactionFormOptions(input).ok, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(api.getData().transactionFormOptions)), input.options);
+  assert.equal(JSON.stringify(Object.fromEntries(Object.entries(f.sheets).map(([name, sheet]) => [name, sheet.cells]))), before);
+  // Replaying an already saved command cannot overwrite a later choice.
+  api.saveTransactionFormOptions({ ...input, requestId: 'form_options_later', options: { payments: true, groups: false, notes: true } });
+  api.saveTransactionFormOptions(input);
+  assert.equal(api.getData().transactionFormOptions.payments, true);
+  prepareProfileWorkbook(f);
+  const profile = profileInput(f);
+  api.saveWorkspaceSettings(profile);
+  assert.equal(api.getData().transactionFormOptions.groups, false);
+});
+
+test('transaction form preferences reject malformed, stale and unauthorized updates', () => {
+  const f = fixture(), api = f.context, revision = api.getData().workspaceRevision;
+  const input = { requestId: 'form_options_validation', workspaceRevision: revision, options: { payments: true, groups: true, notes: true } };
+  for (const options of [{}, { ...input.options, notes: 'false' }, { ...input.options, amount: false }, null]) {
+    assert.throws(() => api.saveTransactionFormOptions({ ...input, options }), /valid setting/);
+    assert.equal(f.properties['request:' + input.requestId], undefined);
+  }
+  assert.throws(() => api.saveTransactionFormOptions({ ...input, workspaceRevision: -1 }), /Workspace settings changed/);
+  f.setActiveEmail('another.owner@example.test');
+  assert.throws(() => api.saveTransactionFormOptions(input), /private to the owner/);
+  assert.equal(f.getLockCount(), 0);
+});

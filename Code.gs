@@ -51,6 +51,27 @@ function getWorkspaceSettings() {
     year: saved?.year || new Date().getFullYear(),
   };
 }
+// Owner-installation preferences only; transaction records and workbook schema stay unchanged.
+function transactionFormOptions_() {
+  const saved = workspaceRecord_()?.transactionFormOptions;
+  return { payments: saved?.payments !== false, groups: saved?.groups !== false, notes: saved?.notes !== false };
+}
+function saveTransactionFormOptions(input) {
+  if (!input || typeof input !== "object") throw new Error("Choose transaction form options.");
+  return withWorkspaceWrite_(input, options => {
+    const record = workspaceRecord_();
+    record.transactionFormOptions = options;
+    PropertiesService.getScriptProperties().setProperty(WORKSPACE_SETTINGS_KEY_, JSON.stringify(record));
+    return { ok: true, options };
+  }, () => {
+    const options = input.options;
+    const keys = ["payments", "groups", "notes"];
+    if (!options || typeof options !== "object" || Array.isArray(options) ||
+      Object.keys(options).length !== keys.length || keys.some(key => typeof options[key] !== "boolean"))
+      throw new Error("Choose a valid setting for each optional field.");
+    return Object.fromEntries(keys.map(key => [key, options[key]]));
+  });
+}
 function workbookId_(value) {
   const text = String(value || "").trim();
   const match = text.match(
@@ -289,6 +310,7 @@ function saveWorkspaceSettings(input) {
       locale: Intl.getCanonicalLocales(locale)[0],
       timeZone,
       year,
+      transactionFormOptions: previous?.transactionFormOptions,
       revision: (previous?.revision || 0) + 1,
     };
     const previousZone = book.getSpreadsheetTimeZone();
@@ -1127,6 +1149,7 @@ function dataSnapshot_() {
       investment: lookupCategories_(investmentMapping, "investment", lookupRows.get(investmentMapping)),
     },
     mappings,
+    transactionFormOptions: transactionFormOptions_(),
     savedAmounts: savedAmounts_(book),
     automaticEntries: automaticEntries_(book).filter(entry => !entry.deleted),
     paymentOptions: paymentOptions_(book, paymentMethods, paymentRecords),

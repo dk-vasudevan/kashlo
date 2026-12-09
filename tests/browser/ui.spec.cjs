@@ -30,6 +30,9 @@ const pageErrors = new WeakMap();
 
 async function openApp(page) {
   await page.addInitScript(({ snapshot }) => {
+    // Simulate server preference persistence across reloads with fictional booleans only.
+    // The sandboxed iframe test has an opaque origin and cannot access storage.
+    try { snapshot.transactionFormOptions = JSON.parse(sessionStorage.getItem("fictional-form-options") || "null") || snapshot.transactionFormOptions; } catch (_) {}
     window.__snapshot = snapshot;
     window.__calls = [];
     window.__saveMode = 'success';
@@ -49,6 +52,7 @@ async function openApp(page) {
             if (method === 'saveAutomaticEntry' && args.action === 'save') {
               window.__snapshot.automaticEntries = [{ ...args, id: args.id || 'sample-created-schedule', active: true }];
             }
+            if (method === 'saveTransactionFormOptions') { window.__snapshot.transactionFormOptions = structuredClone(args.options); try { sessionStorage.setItem('fictional-form-options', JSON.stringify(args.options)); } catch (_) {} result = { ok: true, options: args.options }; }
             if (method === 'setMonthStatus') window.__snapshot.monthStatus[args.month - 1] = args.status;
             if (method === 'setGroupStatus') {
               window.__snapshot.groupStatuses = window.__snapshot.groupStatuses.filter(record => record.name !== args.name);
@@ -1031,4 +1035,70 @@ test('header actions remain visible and usable after scrolling', async ({ page }
   await expect(refresh.locator('svg')).toBeVisible();
   await add.click();
   await expect(page.locator('#entryForm')).toBeVisible();
+});
+
+test('transaction form options hide optional new-entry fields and calculator respects Notes', async ({ page }) => {
+  await openApp(page);
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="form"]').click();
+  for (const key of ['payments', 'groups', 'notes']) await page.locator('#formOption_' + key).uncheck();
+  await page.locator('#saveTransactionFormOptions').click();
+  await expect.poll(() => page.evaluate(() => __snapshot.transactionFormOptions?.notes)).toBe(false);
+  await page.reload();
+  await expect(page.locator('#connectionLabel')).toHaveText('Connected to Google Sheets');
+  await page.evaluate(() => {
+    state.data.savedAmounts = [{ type: 'expense', description: 'Sample meal', amounts: [12], paymentMethod: 'Card', paymentDetail: 'Sample card' }];
+  });
+  await page.locator('#newButton').click();
+  for (const id of ['tripField', 'paymentMethodField', 'paymentDetailField', 'paymentNameControls', 'notesField']) await expect(page.locator('#' + id)).toBeHidden();
+  for (const id of ['entryType', 'entryDate', 'entryDescription', 'entryCategory', 'entryAmount']) await expect(page.locator('#' + id)).toBeVisible();
+  await page.locator('#entryDate').fill(date(15));
+  await page.locator('#entryDescription').fill('Sample meal');
+  await expect(page.locator('#entryPaymentMethod')).toHaveValue('');
+  await page.locator('#entryAmount').fill('12');
+  await page.locator('#openAmountCalculator').click();
+  await expect(page.locator('#useCalculatedAmount')).toBeEnabled();
+  await expect(page.locator('#useCalculatedAmountWithNotes')).toBeDisabled();
+  await expect(page.locator('#calculatorNotesHelp')).toBeVisible();
+  await page.locator('#useCalculatedAmount').click();
+  await page.locator('#saveEntry').click();
+  const payload = await page.evaluate(() => __calls.find(call => call.method === 'addTransaction').args);
+  expect(payload).toMatchObject({ paymentMethod: '', paymentDetail: '', trip: '', notes: '' });
+  // Editing exposes the original recorded details even when optional new-entry fields are hidden.
+  await page.evaluate(() => openEntry({ ...state.data.transactions[0], trip: 'Sample project', notes: 'Sample preserved note' }));
+  await expect(page.locator('#notesField')).toBeVisible();
+  await expect(page.locator('#entryNotes')).toHaveValue('Sample preserved note');
+  await expect(page.locator('#entryTrip')).toHaveValue('Sample project');
+  await expect(page.locator('#entryPaymentDetail')).toHaveValue('Sample card');
+  await page.locator('#entryAmount').fill('25');
+  await page.locator('#saveEntry').click();
+  const edit = await page.evaluate(() => __calls.find(call => call.method === 'updateTransaction').args);
+  expect(edit).toMatchObject({ paymentMethod: 'Card', paymentDetail: 'Sample card', trip: 'Sample project', notes: 'Sample preserved note' });
+});
+
+test('pending form settings apply to the next new transaction and can be re-enabled', async ({ page }) => {
+  await openApp(page);
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="form"]').click();
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  await page.locator('#formOption_notes').uncheck();
+  await page.locator('#saveTransactionFormOptions').click();
+  await page.locator('#newButton').click();
+  await expect(page.locator('#notesField')).toBeHidden();
+  await page.evaluate(() => __pendingSave.success({ ok: true }));
+  await expect(page.locator('#entryForm')).toBeVisible();
+  await page.locator('#cancelEntry').click();
+  await page.reload();
+  await expect(page.locator('#connectionLabel')).toHaveText('Connected to Google Sheets');
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="form"]').click();
+  await expect(page.locator('#formOption_notes')).not.toBeChecked();
+  await page.locator('#formOption_notes').check();
+  await page.locator('#saveTransactionFormOptions').click();
+  await expect.poll(() => page.evaluate(() => __snapshot.transactionFormOptions.notes)).toBe(true);
+  await page.locator('#newButton').click();
+  await expect(page.locator('#notesField')).toBeVisible();
+  await page.locator('#entryAmount').fill('10');
+  await page.locator('#openAmountCalculator').click();
+  await expect(page.locator('#useCalculatedAmountWithNotes')).toBeEnabled();
 });

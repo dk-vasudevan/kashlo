@@ -40,6 +40,8 @@ Expense groups have their own status in **Review → Expense group review**. New
 
 Transaction changes, Review decisions and statuses, saved choices, and monthly schedules save through one background queue. Submit a change and keep working while writes run one by one. **Background saves** shows progress and keeps unconfirmed changes for review; its details can be collapsed. Keep the app tab open until saves finish; queued details are kept only in that tab.
 
+In **Manage → Transaction form**, choose whether new transactions show payment details, expense groups, and notes. Required fields always stay visible. Hidden payment details do not use saved defaults, and hiding Notes disables adding calculator workings to notes. Editing existing transactions keeps all fields visible.
+
 On a phone, open the menu beside the logo to change pages. Tap **Details** on a transaction card for more information and available actions. Pull down from the top to refresh sheet data.
 
 **[Read the everyday-use guide →](SETUP.md#use-kashlo)** — includes custom-calendar checkmarks, payment choices, expense groups, bulk duplicate review, and month completeness.

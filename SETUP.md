@@ -254,3 +254,12 @@ Open **Review → Expense group review** to change a group's status: **Not start
 Completed groups stay in reports and keep their existing transaction tags. They are hidden from new transaction and bulk group choices. You can still edit a transaction already in a completed group. Change the group back to In progress in Review to add more payments. Removing transactions does not reset its status. Existing groups with transactions begin as In progress; empty groups begin as Not started.
 
 Automatic schedules cannot add new transactions to completed groups. Reopen the group, change the schedule's group, or pause the schedule in Manage if it reports this warning.
+
+
+## Choose fields for new transactions
+
+Open **Manage → Transaction form**. Turn **Payment details**, **Expense groups**, or **Notes** on or off, then click **Save options**. All are on initially. Date, journal, description, amount, and category always remain required.
+
+Turning off Payment details hides both the method and account / app, and stops saved payment defaults from filling new transactions. Turning off Expense groups also prevents a dashboard group from being preselected. With Notes off, the calculator still fills the amount, but **Use amount + calculation in notes** is disabled. Turn Notes back on to use it.
+
+These preferences are saved for your private app installation. Existing records, automatic schedules, and bulk editing stay unchanged. Editing an existing transaction or reviewing a rejected save shows all fields so its recorded details can be corrected without losing anything.

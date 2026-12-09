@@ -948,6 +948,15 @@
         display: none;
       }
       .amount-calculator { background: #1b201d; border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+      .form-option { display: flex; align-items: start; gap: 14px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+      .form-option input {
+        appearance: none; flex: 0 0 auto; width: 48px; height: 28px; margin: 0;
+        border: 1px solid #6b7772; border-radius: 20px; cursor: pointer;
+        background: radial-gradient(circle, var(--ink) 0 9px, transparent 10px) left center / 26px 26px no-repeat #343b3b;
+      }
+      .form-option input:checked { background-position: right center; background-color: #45622c; border-color: var(--green); }
+      .form-option label { display: block; font-weight: 600; cursor: pointer; min-height: 28px; }
+      .form-option p { color: var(--muted); margin: 4px 0 0; line-height: 1.5; }
       .calculator-keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
       .calculator-keys button { min-height: 46px; padding: 10px; font-size: 18px; }
       .calculator-actions { flex-wrap: wrap; }
@@ -2542,6 +2551,7 @@
         paymentOptionType: "Bank transfer",
         manageSection: "descriptions",
         lookupType: "expense",
+        transactionFormDraft: null,
         lookupSearch: "",
         search: "",
         transactionFilters: defaultTransactionFilters(),
@@ -3006,6 +3016,7 @@
               runner.getWorkspaceSettings();
             else if (name === "saveWorkspaceSettings")
               runner.saveWorkspaceSettings(args);
+            else if (name === "saveTransactionFormOptions") runner.saveTransactionFormOptions(args);
             else if (name === "saveAutomaticEntry") runner.saveAutomaticEntry(args);
             else if (name === "saveDescriptionAmounts") runner.saveDescriptionAmounts(args);
             else if (name === "addLookupOption") runner.addLookupOption(args);
@@ -4461,6 +4472,23 @@
             { onSuccess: () => { if (choice.kind === "group" && editing && state.trip === choice.name) state.trip = payload.newName.trim(); } });
         };
       }
+      function transactionFormOptions() {
+        const pending = transactionSaves.filter(job => job.action === "saveTransactionFormOptions" && ["queued", "saving"].includes(job.status)).at(-1);
+        const options = pending?.payload.options || state.data?.transactionFormOptions;
+        return { payments: options?.payments !== false, groups: options?.groups !== false, notes: options?.notes !== false };
+      }
+      function transactionFormManager() {
+        const options = state.transactionFormDraft || transactionFormOptions();
+        return '<div class="card"><h2 id="transactionFormHeading">Transaction form</h2><p>Date, journal, description, amount, and category always stay visible and required.</p>' +
+          '<p>Choose optional fields for new transactions. Editing keeps all fields visible. Existing records and automatic entries stay unchanged.</p>' +
+          '<form id="transactionFormOptions" aria-labelledby="transactionFormHeading">' +
+          [["payments", "Payment details", "Payment method and account / app, including saved payment defaults."],
+            ["groups", "Expense groups", "Choose a group when adding an expense."],
+            ["notes", "Notes", "Write notes or add a calculation to them."]].map(([key, label, help]) =>
+            '<div class="form-option"><input type="checkbox" role="switch" id="formOption_' + key + '" name="' + key + '"' + (options[key] ? ' checked' : '') +
+            ' aria-describedby="formOptionHelp_' + key + '"><div><label for="formOption_' + key + '">' + label + '</label><p id="formOptionHelp_' + key + '">' + help + '</p></div></div>').join('') +
+          '<div class="modal-footer"><button class="button" id="saveTransactionFormOptions"' + (!loaded() ? ' disabled' : '') + '>Save options</button></div></form></div>';
+      }
       function manage() {
         const tabs =
           '<div class="tabs" style="flex-wrap:wrap" role="group" aria-label="Manage section">' +
@@ -4470,6 +4498,7 @@
             ["payments", "Payment methods"],
             ["groups", "Expense groups"],
             ["automatic", "Automatic entries"],
+            ["form", "Transaction form"],
           ]
             .map(
               ([key, label]) =>
@@ -4487,7 +4516,8 @@
           "</div>";
         return (
           tabs +
-          (state.manageSection === "automatic" ? automaticManager() :
+          (state.manageSection === "form" ? transactionFormManager() :
+            state.manageSection === "automatic" ? automaticManager() :
             state.manageSection === "payments" ? payments() :
             state.manageSection === "groups" ? groupManager() : lookupManager())
         );
@@ -5544,6 +5574,24 @@
             render();
           };
         });
+        if (state.view === "payments" && state.manageSection === "form") {
+          const read = () => Object.fromEntries(["payments", "groups", "notes"].map(key => [key, $("#formOption_" + key).checked]));
+          document.querySelectorAll('#transactionFormOptions input').forEach(input => {
+            input.onchange = () => { state.transactionFormDraft = read(); };
+          });
+          let submitted = false;
+          $("#transactionFormOptions").onsubmit = event => {
+            event.preventDefault();
+            if (state.saveBusy || !loaded() || submitted) return;
+            submitted = true;
+            const options = read();
+            state.transactionFormDraft = null;
+            $("#saveTransactionFormOptions").disabled = true;
+            return queueChange("saveTransactionFormOptions", { options, requestId: id() }, "Transaction form options", {
+              close: false, onSuccess: result => { state.data.transactionFormOptions = result.options; }
+            });
+          };
+        }
         if (state.view === "payments" && ["descriptions", "categories"].includes(state.manageSection)) {
           $("#lookupType").value = state.lookupType;
           $("#lookupType").onchange = (event) => {
@@ -5987,7 +6035,7 @@
         return '<div class="field full amount-calculator" id="amountCalculator" hidden>' + '<label for="calculatorExpression">Amount calculator</label><input class="calculator-display" id="calculatorExpression" type="text" readonly autocomplete="off" placeholder="0" aria-label="Calculation"><output class="calculator-result" id="calculatorResult" aria-live="polite"></output><div class="calculator-keys">' +
           ['C','(',')','⌫','7','8','9','÷','4','5','6','×','1','2','3','−','0','.','+','='].map(key =>
             '<button type="button" class="button outline" data-calculator-key="' + esc(key) + '" aria-label="' + esc(({C:'Clear calculation','⌫':'Backspace','÷':'Divide','×':'Multiply','−':'Subtract','+':'Add','=':'Calculate result'})[key] || key) + '">' + esc(key) + '</button>').join('') +
-          '</div><p id="calculatorError" class="formerror" role="alert"></p><small>Use = to calculate, then choose an option below. Results are rounded to two decimal places.</small><div class="modal-footer calculator-actions"><button type="button" class="textlink" id="closeAmountCalculator">Close</button><button type="button" class="button outline" id="useCalculatedAmount" disabled>Use amount only</button><button type="button" class="button" id="useCalculatedAmountWithNotes" disabled>Use amount + calculation in notes</button></div>' + '</div>';
+          '</div><p id="calculatorError" class="formerror" role="alert"></p><small>Use = to calculate, then choose an option below. Results are rounded to two decimal places.</small><div class="modal-footer calculator-actions"><button type="button" class="textlink" id="closeAmountCalculator">Close</button><button type="button" class="button outline" id="useCalculatedAmount" disabled>Use amount only</button><button type="button" class="button" id="useCalculatedAmountWithNotes" disabled>Use amount + calculation in notes</button></div><small id="calculatorNotesHelp" hidden>Enable Notes in Manage → Transaction form to save calculations in notes.</small>' + '</div>';
       }
       function bindAmountCalculator() {
         const trigger = $("#openAmountCalculator"), amount = $("#entryAmount");
@@ -6013,7 +6061,7 @@
               output.textContent = '= ' + money(result);
               if (result <= 0 || result > (settings()?.limits.maximumAmount || Infinity)) {
                 use.disabled = useWithNotes.disabled = true; error.textContent = 'Use an amount greater than 0 and within the allowed limit.';
-              } else { use.disabled = useWithNotes.disabled = false; error.textContent = ''; }
+              } else { use.disabled = false; useWithNotes.disabled = $("#notesField").hidden; error.textContent = ''; }
             } catch (e) { result = null; use.disabled = useWithNotes.disabled = true; error.textContent = e.message; }
             return;
           }
@@ -6038,6 +6086,7 @@
         $("#closeAmountCalculator").onclick = close;
         function applyAmount(includeNotes) {
           if (state.saveBusy || use.disabled || result === null) return;
+          if (includeNotes && $("#notesField").hidden) return;
           if (includeNotes) {
             const notes = $("#entryNotes");
             const calculation = 'Calculation: ' + expression.replace(/([+−×÷*/])/g, ' $1 ').replace(/\s+/g, ' ').trim() + ' = ' + result.toFixed(2);
@@ -6061,6 +6110,8 @@
       function openEntry(transaction = null, queuedJob = null) {
         if (state.saveBusy) return;
         const isConnected = loaded();
+        // Historical edits and rejected drafts always expose their recorded fields.
+        const formOptions = transaction || queuedJob ? { payments: true, groups: true, notes: true } : transactionFormOptions();
         showModalContent(
           '<dialog class="modal" aria-labelledby="entryTitle"><div class="modal-head"><h2 id="entryTitle">A new entry.</h2><button class="close" aria-label="Close dialog">×</button></div>' +
           (!isConnected
@@ -6073,7 +6124,7 @@
           ) +
           '</select></div><div class="field"><label for="entryDate">Date</label><input id="entryDate" type="date" required></div><div class="field full"><label for="entryDescription">Description</label><input id="entryDescription" autofocus placeholder="For example, groceries or salary" list="knownDescriptions" autocomplete="off" required><datalist id="knownDescriptions"></datalist><small>Known descriptions select the journal and category for new entries.</small></div><div class="field"><label for="entryAmount">Amount</label><div class="amount-input" id="amountInput"><input id="entryAmount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="0.00" required aria-controls="amountSuggestions" aria-expanded="false"><div id="amountSuggestions" class="amount-suggestions" role="group" aria-label="Suggested amounts" hidden></div></div><button type="button" class="textlink" id="openAmountCalculator" aria-expanded="false" aria-controls="amountCalculator" style="margin-top:10px">Calculator</button></div><div class="field"><label for="entryCategory">Category</label><select id="entryCategory" required></select></div>' + amountCalculatorMarkup() + '<div class="field full" id="tripField"><label for="entryTrip">Expense group (optional)</label><select id="entryTrip"></select><small>Add or remove groups in Manage → Expense groups.</small></div><div class="field" id="paymentMethodField"><label for="entryPaymentMethod">Payment method (optional)</label><select id="entryPaymentMethod"></select><button type="button" class="textlink" id="newEntryPaymentType" aria-expanded="false" aria-controls="entryPaymentTypeCreator" style="margin-top:10px">+ Add payment method</button></div><div class="field full" id="entryPaymentTypeCreator" hidden>' +
           paymentTypeFields("entry") +
-          '</div><div class="field" id="paymentDetailField" hidden><label for="entryPaymentDetail" id="paymentDetailLabel">Payment account / app</label><select id="entryPaymentDetail"></select></div><div class="field full" id="paymentNameControls" hidden><button type="button" class="textlink" id="newPaymentName">+ Add account / app</button><small>Manage accounts and apps in Manage → Payment methods.</small><div id="inlinePayment" hidden><label for="inlinePaymentType">Payment method</label><select id="inlinePaymentType"></select><label for="inlinePaymentName">Payment account / app</label><input id="inlinePaymentName" maxlength="100" placeholder="Enter an account, card, or app name"><button type="button" class="button light" id="saveInlinePayment">Add and select</button><button type="button" class="textlink" id="cancelInlinePayment">Cancel</button><div class="formerror" id="inlinePaymentError" role="alert"></div></div></div><div class="field full"><label for="entryNotes">Notes (optional)</label><textarea id="entryNotes" placeholder="Anything you would like to remember"></textarea></div></div><div class="formerror" id="formError" role="alert"></div><div class="modal-footer"><button type="button" class="button outline" id="cancelEntry">Cancel</button><button class="button" id="saveEntry" ' +
+          '</div><div class="field" id="paymentDetailField" hidden><label for="entryPaymentDetail" id="paymentDetailLabel">Payment account / app</label><select id="entryPaymentDetail"></select></div><div class="field full" id="paymentNameControls" hidden><button type="button" class="textlink" id="newPaymentName">+ Add account / app</button><small>Manage accounts and apps in Manage → Payment methods.</small><div id="inlinePayment" hidden><label for="inlinePaymentType">Payment method</label><select id="inlinePaymentType"></select><label for="inlinePaymentName">Payment account / app</label><input id="inlinePaymentName" maxlength="100" placeholder="Enter an account, card, or app name"><button type="button" class="button light" id="saveInlinePayment">Add and select</button><button type="button" class="textlink" id="cancelInlinePayment">Cancel</button><div class="formerror" id="inlinePaymentError" role="alert"></div></div></div><div class="field full" id="notesField"><label for="entryNotes">Notes (optional)</label><textarea id="entryNotes" placeholder="Anything you would like to remember"></textarea></div></div><div class="formerror" id="formError" role="alert"></div><div class="modal-footer"><button type="button" class="button outline" id="cancelEntry">Cancel</button><button class="button" id="saveEntry" ' +
           (!isConnected ? "disabled" : "") +
           ">Save to Google Sheet</button></div>" +
           (!transaction ? '<p class="crumb">New transactions save in the background. Keep this tab open until saving finishes.</p>' : '') + '</form></dialog>');
@@ -6143,7 +6194,7 @@
             '<option value="">Choose a category</option>' +
             selectOptions(state.data?.categories?.[type] || [], "");
           populateDescriptions();
-          $("#tripField").hidden = type !== "expense";
+          $("#tripField").hidden = type !== "expense" || !formOptions.groups;
           $("#entryTrip").innerHTML =
             '<option value="">No expense group</option>' +
             selectOptions(availableGroups(transaction?.type === "expense" ? transaction.trip : ""), "");
@@ -6175,7 +6226,7 @@
         };
         populate();
         // New expenses opened from a group detail view start with that group selected.
-        if (!transaction && isGroupDashboard() && availableGroups().includes(state.trip))
+        if (!transaction && formOptions.groups && isGroupDashboard() && availableGroups().includes(state.trip))
           $("#entryTrip").value = state.trip;
         if (transaction) {
           $("#entryDate").value = transaction.date;
@@ -6194,15 +6245,15 @@
         $("#entryPaymentMethod").value = visiblePaymentMethod(transaction);
         function populatePayment() {
           const income = $("#entryType").value === "income";
-          $("#paymentMethodField").hidden = income;
+          $("#paymentMethodField").hidden = income || !formOptions.payments;
           $("#entryPaymentMethod").required = false;
           if (income) $("#entryPaymentMethod").value = "";
           const method = $("#entryPaymentMethod").value;
-          const needsDetail = !income && !!method && method !== "Cash";
+          const needsDetail = formOptions.payments && !income && !!method && method !== "Cash";
           $("#entryPaymentTypeCreator").hidden = true;
           $("#newEntryPaymentType").setAttribute("aria-expanded", "false");
           $("#paymentDetailField").hidden = !needsDetail;
-          $("#paymentNameControls").hidden = income;
+          $("#paymentNameControls").hidden = income || !formOptions.payments;
           $("#entryPaymentDetail").required = false;
           $("#paymentDetailLabel").textContent = "Payment account / app (optional)";
           const options = [...(state.data?.paymentOptions?.[method] || [])];
@@ -6287,7 +6338,7 @@
         $("#entryPaymentMethod").addEventListener("change", () => { paymentEdited = true; });
         $("#entryPaymentDetail").addEventListener("change", () => { paymentEdited = true; });
         function applyDescriptionPayment() {
-          if (transaction || queuedJob || paymentEdited) return;
+          if (transaction || queuedJob || paymentEdited || !formOptions.payments) return;
           const defaults = descriptionDefaults($("#entryType").value, $("#entryDescription").value);
           if (defaults.paymentMethod || previousSuggestedPayment) {
             $("#entryPaymentMethod").value = defaults.paymentMethod;
@@ -6436,6 +6487,9 @@
           $("#saveEntry").textContent = "Retry corrected entry";
           populateDescriptions();
         }
+        $("#notesField").hidden = !formOptions.notes;
+        $("#calculatorNotesHelp").hidden = formOptions.notes;
+        if (!formOptions.notes) $("#useCalculatedAmountWithNotes").title = "Enable Notes in Manage → Transaction form to use this option.";
         $("#entryDescription").focus();
       }
       function updateTransactionSelection() {

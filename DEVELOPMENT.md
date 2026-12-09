@@ -185,3 +185,10 @@ The additive **Expense Group Status** sheet stores literal **Expense group** and
 
 
 Queued commands never guess a replacement row or rewrite fingerprints after earlier edits/deletions. A later command whose source changed is rejected by existing server validation and remains in the queue for review. Pending group/month statuses project the latest queued intent, while journal totals use confirmed snapshots. Background refresh preserves open dialogs, current view/search/scroll, and still-valid transaction selections. The queue is session memory only; it is not an offline or durable job service.
+
+
+## New transaction form preferences
+
+The owner-only workspace record stores three boolean `transactionFormOptions`: `payments`, `groups`, and `notes`, defaulting to true for existing installations. `saveTransactionFormOptions` uses workspace authorization, validation before writing, the shared lock, and request receipts. It changes no workbook cells or workspace revision; Profile saves retain it. The client projects queued preferences for the next new form, captures the options when opening a draft, and sends updates through the background queue.
+
+Hidden new-entry fields stay blank: payment defaults and group-dashboard preselection are skipped. Notes visibility also gates the calculator notes action after every calculation and at activation. Historical edits and rejected queued drafts expose all original fields. Automatic entries, bulk updates, reports, and journal records do not change when a preference is disabled.
