@@ -844,6 +844,16 @@ test('Review edits group status and new-entry choices exclude completed groups w
   await navigate(page, 'review');
   await expect(page.getByRole('heading', { name: 'Monthly completeness' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Expense group review' })).toBeVisible();
+  const monthly = await page.locator('[aria-labelledby="monthlyReviewTitle"]').boundingBox();
+  const groups = await page.locator('[aria-labelledby="groupReviewTitle"]').boundingBox();
+  if (page.viewportSize().width >= 1000) {
+    expect(Math.abs(monthly.y - groups.y)).toBeLessThan(2);
+    expect(groups.x).toBeGreaterThanOrEqual(monthly.x + monthly.width);
+  } else {
+    expect(Math.abs(monthly.x - groups.x)).toBeLessThan(2);
+    expect(groups.y).toBeGreaterThanOrEqual(monthly.y + monthly.height);
+  }
+
   const status = page.getByLabel('Status for expense group Sample active group', { exact: true });
   await status.selectOption('Completed');
   await expect(status).toBeEnabled();

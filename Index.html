@@ -1218,6 +1218,13 @@
       .review-duplicate-group { border: 1px solid #596442; background: #b7eb6710; border-radius: 14px; padding: 16px; margin-bottom: 20px; min-width: 0; }
       .review-duplicate-group .cardhead { flex-wrap: wrap; align-items: center; }
       .review-duplicate-group h3 { font-size: 14px; margin: 0; }
+      .review-status-panels {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+        align-items: start;
+        gap: 23px;
+        margin-block-start: 23px;
+      }
       .review-amount { float: right; margin-left: 12px; font-variant-numeric: tabular-nums; }
       .review-issues { display: flex; flex-wrap: wrap; gap: 6px; }
       .review-guidance { color: var(--muted); font-size: 12px; line-height: 1.7; padding-left: 18px; }
@@ -5304,7 +5311,7 @@
           'Connect the app to see dates, amounts, and unresolved checks.');
         // Month controls use zero-based data-month indexes locally; handlers convert them before calling the server.
         output +=
-          (queueIsClear ? '' : '</div>') + '<div class="card" style="margin-top:23px"><div class="cardhead"><div><h2>Monthly completeness</h2><p>Only you can confirm that every transaction has been entered.</p></div></div><div class="tablewrap"><table><thead><tr><th>Month</th><th>Record status</th></tr></thead><tbody>' +
+          (queueIsClear ? '' : '</div>') + '<div class="review-status-panels"><section class="card" aria-labelledby="monthlyReviewTitle"><div class="cardhead"><div><h2 id="monthlyReviewTitle">Monthly completeness</h2><p>Only you can confirm that every transaction has been entered.</p></div></div><div class="tablewrap"><table><thead><tr><th>Month</th><th>Record status</th></tr></thead><tbody>' +
           MONTHS.map(
             (m, i) =>
               "<tr><td>" +
@@ -5320,13 +5327,13 @@
               ) +
               "</select></td></tr>",
           ).join("") +
-          "</tbody></table></div></div>";
-        output += '<section class="card" style="margin-top:23px" aria-labelledby="groupReviewTitle"><div class="cardhead"><div><h2 id="groupReviewTitle">Expense group review</h2><p>Groups start automatically when their first transaction is added. Mark Completed once all payments are settled. Reopen a group here to add more transactions.</p></div></div>' +
+          "</tbody></table></div></section>";
+        output += '<section class="card" aria-labelledby="groupReviewTitle"><div class="cardhead"><div><h2 id="groupReviewTitle">Expense group review</h2><p>Groups start automatically when their first transaction is added. Mark Completed once all payments are settled. Reopen a group here to add more transactions.</p></div></div>' +
           ((state.data?.trips || []).length ? '<div class="tablewrap"><table><thead><tr><th>Expense group</th><th>Status</th></tr></thead><tbody>' +
             state.data.trips.map((name, index) => '<tr><td style="white-space:normal;overflow-wrap:anywhere">' + esc(name) +
               '</td><td><select class="period group-status" data-group-index="' + index + '" aria-label="Status for expense group ' + esc(name) + '">' +
               selectOptions(settings()?.groupStatuses || ["Not started", "In progress", "Completed"], groupStatus(name)) + '</select></td></tr>').join('') +
-            '</tbody></table></div>' : '<p>No expense groups yet. Add one in Manage → Expense groups.</p>') + '</section>';
+            '</tbody></table></div>' : '<p>No expense groups yet. Add one in Manage → Expense groups.</p>') + '</section></div>';
         return output;
       }
       function viewContent(flagged) {
