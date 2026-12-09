@@ -963,22 +963,21 @@ test('queued bulk payloads are immutable and unconfirmed writes never replay aut
   await expect(page.locator('#retryUnconfirmedSave')).toHaveCount(0);
 });
 
-test('late inline creation updates choices without changing a replacement transaction form', async ({ page }) => {
+test('transaction form selects saved payment choices and creates them only in Manage', async ({ page }) => {
   await page.locator('#newButton').click();
-  await page.locator('#newEntryPaymentType').click();
-  await page.locator('#entryPaymentTypeName').fill('Sample deferred wallet');
-  await page.evaluate(() => { __saveMode = 'pending'; });
-  await page.locator('#entrySavePaymentType').click();
+  await expect(page.locator('#newEntryPaymentType, #newPaymentName, #inlinePayment')).toHaveCount(0);
+  await page.locator('#entryPaymentMethod').selectOption('Card');
+  await page.locator('#entryPaymentDetail').selectOption('Sample card');
+  await expect(page.locator('#entryPaymentDetail')).toHaveValue('Sample card');
   await page.locator('#cancelEntry').click();
-  await fillEntry(page, 'Sample replacement draft', 63);
-  await page.locator('#entryPaymentMethod').selectOption('Cash');
-  await page.evaluate(() => __pendingSave.success({ ok: true }));
-  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
-  await expect(page.locator('#entryDescription')).toHaveValue('Sample replacement draft');
-  await expect(page.locator('#entryPaymentMethod')).toHaveValue('Cash');
-  await expect(page.locator('#entryAmount')).toHaveValue('63');
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="payments"]').click();
+  await page.locator('#addManagePaymentMethod').click();
+  await expect(page.locator('#managePaymentTypeName')).toBeVisible();
+  await page.locator('#cancelPaymentMethod').click();
+  await page.locator('#addManagePaymentAccount').click();
+  await expect(page.locator('#paymentOptionName')).toBeVisible();
 });
-
 
 test('queued master saves do not reset a newer journal filter or draft', async ({ page }) => {
   await navigate(page, 'payments');
@@ -1050,7 +1049,7 @@ test('transaction form options hide optional new-entry fields and calculator res
     state.data.savedAmounts = [{ type: 'expense', description: 'Sample meal', amounts: [12], paymentMethod: 'Card', paymentDetail: 'Sample card' }];
   });
   await page.locator('#newButton').click();
-  for (const id of ['tripField', 'paymentMethodField', 'paymentDetailField', 'paymentNameControls', 'notesField']) await expect(page.locator('#' + id)).toBeHidden();
+  for (const id of ['tripField', 'paymentMethodField', 'paymentDetailField', 'notesField']) await expect(page.locator('#' + id)).toBeHidden();
   for (const id of ['entryType', 'entryDate', 'entryDescription', 'entryCategory', 'entryAmount']) await expect(page.locator('#' + id)).toBeVisible();
   await page.locator('#entryDate').fill(date(15));
   await page.locator('#entryDescription').fill('Sample meal');

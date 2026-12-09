@@ -127,7 +127,7 @@ For expenses and investments, payment tracking is optional. Leave **Not recorded
 - **Cash:** no extra name is needed.
 - **Custom methods:** add a method such as Wallet or Cheque. A payment account / app is optional for custom methods.
 
-Use **+ Add payment method** or **+ Add account / app** in the transaction form, or open **Manage → Payment methods**. Names are enough; do not enter card numbers, CVVs, passwords, or account credentials.
+To add a payment method or account / app, open **Manage → Payment methods**. Select saved choices when adding a transaction. Names are enough; do not enter card numbers, CVVs, passwords, or account credentials.
 
 Removing a payment account / app deletes it from the reusable list and clears its name from matching transactions in your sheet. The payment method stays. Removing an entire payment method clears both the method and its account/app details from matching transactions. The transactions, amounts, and all other details stay unchanged.
 

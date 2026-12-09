@@ -5035,55 +5035,27 @@
         settings()?.paymentMethods || ["Bank transfer", "Card", "UPI", "Cash"];
       const namedPaymentMethods = () =>
         paymentMethods().filter((method) => method !== "Cash");
-      // The same type creator is used in Manage and inside an unsaved transaction.
-      function paymentTypeFields(prefix) {
-        return (
-          '<label for="' +
-          prefix +
-          'PaymentTypeName">New payment method</label><input id="' +
-          prefix +
-          'PaymentTypeName" maxlength="60" placeholder="For example, Wallet or Cheque"><small>Custom methods can be used on their own, or with an optional account / app.</small><button type="button" class="button light" id="' +
-          prefix +
-          'SavePaymentType" style="margin-top:10px">Add payment method</button><p class="formerror" id="' +
-          prefix +
-          'PaymentTypeError" role="alert"></p>'
-        );
-      }
-      function bindPaymentTypeCreator(prefix, onSaved) {
-        const button = $("#" + prefix + "SavePaymentType");
-        button.onclick = async () => {
+      function bindPaymentTypeCreator() {
+        const button = $("#manageSavePaymentType"), input = $("#managePaymentTypeName"), error = $("#managePaymentTypeError");
+        button.onclick = () => {
           if (state.saveBusy || button.disabled || !loaded()) return;
-          const input = $("#" + prefix + "PaymentTypeName"),
-            error = $("#" + prefix + "PaymentTypeError");
-          if (!input.value.trim()) {
-            error.textContent = "Enter a payment method name.";
-            return;
-          }
+          if (!input.value.trim()) { error.textContent = "Enter a payment method name."; return; }
           button.disabled = true; input.disabled = true; error.textContent = "";
-          const context = $("#modalContainer").querySelector?.("dialog"), name = input.value, choiceVersion = paymentChoiceVersion,
-            chosenMethod = prefix === "entry" ? $("#entryPaymentMethod").value : "";
-          const update = result => {
+          const name = input.value, choiceVersion = paymentChoiceVersion;
+          return queueChange("addPaymentType", { name, requestId: id() }, "Add payment method: " + name, { onSuccess: result => {
             state.data.config.paymentMethods = result.paymentMethods;
             state.data.paymentOptions = result.paymentOptions;
-            if (prefix === "manage") { if (result.name !== "Cash" && paymentChoiceVersion === choiceVersion) state.paymentOptionType = result.name; }
-            else if (context?.isConnected !== false && input.isConnected !== false && $("#entryType").value !== "income" && $("#entryPaymentMethod").value === chosenMethod) onSaved(result);
-          };
-          if (prefix === "manage") return queueChange("addPaymentType", { name, requestId: id() }, "Add payment method: " + name, { onSuccess: update });
-          const outcome = await queueChange("addPaymentType", { name, requestId: id() }, "Add payment method: " + name,
-            { close: false, onSuccess: update });
-          if (input.isConnected !== false) { if (!outcome.ok) error.textContent = outcome.error; button.disabled = false; input.disabled = false; }
+            if (result.name !== "Cash" && paymentChoiceVersion === choiceVersion) state.paymentOptionType = result.name;
+          } });
         };
-        $("#" + prefix + "PaymentTypeName").onkeydown = (event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            button.click();
-          }
+        input.onkeydown = event => {
+          if (event.key === "Enter") { event.preventDefault(); button.click(); }
         };
       }
       function openPaymentMethodForm() {
         if (state.saveBusy || !loaded()) return;
         openManageAddDialog("Add payment method", '<div class="field"><label for="managePaymentTypeName">Payment method name</label><input id="managePaymentTypeName" autofocus autocomplete="off" maxlength="60" placeholder="For example, Wallet or Cheque"><small>Custom methods can be used on their own, or with an optional account / app.</small></div><p class="formerror" id="managePaymentTypeError" role="alert"></p><div class="modal-footer"><button type="button" class="button outline" id="cancelPaymentMethod">Cancel</button><button type="button" class="button" id="manageSavePaymentType">Add payment method</button></div>', "cancelPaymentMethod");
-        bindPaymentTypeCreator("manage");
+        bindPaymentTypeCreator();
       }
       function openPaymentAccountForm() {
         if (state.saveBusy || !loaded() || !namedPaymentMethods().length) return;
@@ -6045,9 +6017,7 @@
             transaction ? (transaction.type === "income" ? ["income"] : ["expense", "investment"]) : ["expense", "income", "investment"],
             transaction?.type || "expense",
           ) +
-          '</select></div><div class="field"><label for="entryDate">Date</label><input id="entryDate" type="date" required></div><div class="field full"><label for="entryDescription">Description</label><input id="entryDescription" autofocus placeholder="For example, groceries or salary" list="knownDescriptions" autocomplete="off" required><datalist id="knownDescriptions"></datalist><small>Known descriptions select the journal and category for new entries.</small></div><div class="field"><label for="entryAmount">Amount</label><div class="amount-input" id="amountInput"><input id="entryAmount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="0.00" required aria-controls="amountSuggestions" aria-expanded="false"><div id="amountSuggestions" class="amount-suggestions" role="group" aria-label="Suggested amounts" hidden></div></div><button type="button" class="textlink" id="openAmountCalculator" aria-expanded="false" aria-controls="amountCalculator" style="margin-top:10px">Calculator</button></div><div class="field"><label for="entryCategory">Category</label><select id="entryCategory" required></select></div>' + amountCalculatorMarkup() + '<div class="field full" id="tripField"><label for="entryTrip">Expense group (optional)</label><select id="entryTrip"></select><small>Add or remove groups in Manage → Expense groups.</small></div><div class="field" id="paymentMethodField"><label for="entryPaymentMethod">Payment method (optional)</label><select id="entryPaymentMethod"></select><button type="button" class="textlink" id="newEntryPaymentType" aria-expanded="false" aria-controls="entryPaymentTypeCreator" style="margin-top:10px">+ Add payment method</button></div><div class="field full" id="entryPaymentTypeCreator" hidden>' +
-          paymentTypeFields("entry") +
-          '</div><div class="field" id="paymentDetailField" hidden><label for="entryPaymentDetail" id="paymentDetailLabel">Payment account / app</label><select id="entryPaymentDetail"></select></div><div class="field full" id="paymentNameControls" hidden><button type="button" class="textlink" id="newPaymentName">+ Add account / app</button><small>Manage accounts and apps in Manage → Payment methods.</small><div id="inlinePayment" hidden><label for="inlinePaymentType">Payment method</label><select id="inlinePaymentType"></select><label for="inlinePaymentName">Payment account / app</label><input id="inlinePaymentName" maxlength="100" placeholder="Enter an account, card, or app name"><button type="button" class="button light" id="saveInlinePayment">Add and select</button><button type="button" class="textlink" id="cancelInlinePayment">Cancel</button><div class="formerror" id="inlinePaymentError" role="alert"></div></div></div><div class="field full" id="notesField"><label for="entryNotes">Notes (optional)</label><textarea id="entryNotes" placeholder="Anything you would like to remember"></textarea></div></div><div class="formerror" id="formError" role="alert"></div><div class="modal-footer"><button type="button" class="button outline" id="cancelEntry">Cancel</button><button class="button" id="saveEntry" ' +
+          '</select></div><div class="field"><label for="entryDate">Date</label><input id="entryDate" type="date" required></div><div class="field full"><label for="entryDescription">Description</label><input id="entryDescription" autofocus placeholder="For example, groceries or salary" list="knownDescriptions" autocomplete="off" required><datalist id="knownDescriptions"></datalist><small>Known descriptions select the journal and category for new entries.</small></div><div class="field"><label for="entryAmount">Amount</label><div class="amount-input" id="amountInput"><input id="entryAmount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="0.00" required aria-controls="amountSuggestions" aria-expanded="false"><div id="amountSuggestions" class="amount-suggestions" role="group" aria-label="Suggested amounts" hidden></div></div><button type="button" class="textlink" id="openAmountCalculator" aria-expanded="false" aria-controls="amountCalculator" style="margin-top:10px">Calculator</button></div><div class="field"><label for="entryCategory">Category</label><select id="entryCategory" required></select></div>' + amountCalculatorMarkup() + '<div class="field full" id="tripField"><label for="entryTrip">Expense group (optional)</label><select id="entryTrip"></select><small>Add or remove groups in Manage → Expense groups.</small></div><div class="field" id="paymentMethodField"><label for="entryPaymentMethod">Payment method (optional)</label><select id="entryPaymentMethod"></select></div><div class="field" id="paymentDetailField" hidden><label for="entryPaymentDetail" id="paymentDetailLabel">Payment account / app</label><select id="entryPaymentDetail"></select></div><div class="field full" id="notesField"><label for="entryNotes">Notes (optional)</label><textarea id="entryNotes" placeholder="Anything you would like to remember"></textarea></div></div><div class="formerror" id="formError" role="alert"></div><div class="modal-footer"><button type="button" class="button outline" id="cancelEntry">Cancel</button><button class="button" id="saveEntry" ' +
           (!isConnected ? "disabled" : "") +
           ">Save to Google Sheet</button></div>" +
           (!transaction ? '<p class="crumb">New transactions save in the background. Keep this tab open until saving finishes.</p>' : '') + '</form></dialog>');
@@ -6173,10 +6143,7 @@
           if (income) $("#entryPaymentMethod").value = "";
           const method = $("#entryPaymentMethod").value;
           const needsDetail = formOptions.payments && !income && !!method && method !== "Cash";
-          $("#entryPaymentTypeCreator").hidden = true;
-          $("#newEntryPaymentType").setAttribute("aria-expanded", "false");
           $("#paymentDetailField").hidden = !needsDetail;
-          $("#paymentNameControls").hidden = income || !formOptions.payments;
           $("#entryPaymentDetail").required = false;
           $("#paymentDetailLabel").textContent = "Payment account / app (optional)";
           const options = [...(state.data?.paymentOptions?.[method] || [])];
@@ -6188,72 +6155,9 @@
             '<option value="">Not recorded</option>' +
             selectOptions(options, retained);
           $("#entryPaymentDetail").value = retained || "";
-          $("#inlinePayment").hidden = true;
-          $("#inlinePaymentError").textContent = "";
         }
         $("#entryPaymentMethod").onchange = populatePayment;
-        $("#newEntryPaymentType").onclick = () => {
-          if (state.saveBusy || !loaded()) return;
-          $("#entryPaymentTypeCreator").hidden = false;
-          $("#newEntryPaymentType").setAttribute("aria-expanded", "true");
-          $("#entryPaymentTypeError").textContent = "";
-          $("#entryPaymentTypeName").focus();
-        };
-        bindPaymentTypeCreator("entry", (result) => {
-          $("#entryPaymentMethod").innerHTML =
-            '<option value="">Not recorded</option>' +
-            selectOptions(paymentMethods(), result.name);
-          $("#entryPaymentMethod").value = result.name;
-          populatePayment();
-          $("#entryPaymentTypeName").value = "";
-        });
         populatePayment();
-        let paymentRequestId = id();
-        $("#newPaymentName").onclick = () => {
-          if (state.saveBusy) return;
-          paymentRequestId = id();
-          $("#inlinePaymentType").innerHTML = selectOptions(
-            namedPaymentMethods(),
-            $("#entryPaymentMethod").value,
-          );
-          $("#inlinePaymentType").value = namedPaymentMethods().includes(
-            $("#entryPaymentMethod").value,
-          )
-            ? $("#entryPaymentMethod").value
-            : "Bank transfer";
-          $("#inlinePaymentName").value = "";
-          $("#inlinePaymentError").textContent = "";
-          $("#inlinePayment").hidden = false;
-          $("#inlinePaymentName").focus();
-        };
-        $("#cancelInlinePayment").onclick = () => {
-          if (!state.saveBusy) $("#inlinePayment").hidden = true;
-        };
-        $("#saveInlinePayment").onclick = async () => {
-          if (state.saveBusy || !loaded()) return;
-          if (!$("#inlinePaymentName").value.trim()) {
-            $("#inlinePaymentError").textContent = "Enter a name.";
-            return;
-          }
-          const input = $("#inlinePaymentName"), save = $("#saveInlinePayment"), error = $("#inlinePaymentError"), methodControl = $("#inlinePaymentType");
-          if (save.disabled) return;
-          const method = methodControl.value, parent = $("#entryForm"), chosenMethod = $("#entryPaymentMethod").value, chosenDetail = $("#entryPaymentDetail").value;
-          save.disabled = input.disabled = methodControl.disabled = true;
-          const outcome = await queueChange("managePaymentOption", { action: "add", method, name: input.value, requestId: paymentRequestId }, "Add account / app: " + input.value,
-            { close: false, onSuccess: result => {
-              state.data.paymentOptions = result.paymentOptions;
-              if (parent.isConnected !== false && $("#entryType").value !== "income" && $("#entryPaymentMethod").value === chosenMethod && $("#entryPaymentDetail").value === chosenDetail) {
-                $("#entryPaymentMethod").value = method; populatePayment(); $("#entryPaymentDetail").value = result.name;
-              }
-            } });
-          if (parent.isConnected !== false) { if (!outcome.ok) error.textContent = outcome.error; save.disabled = input.disabled = methodControl.disabled = false; }
-        };
-        $("#inlinePaymentName").onkeydown = (event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            $("#saveInlinePayment").click();
-          }
-        };
         // Exact matches select journal/category for new entries. Prefer the current
         // journal for shared labels; otherwise switch only for an unambiguous journal.
         let previousSuggestedPayment = null;

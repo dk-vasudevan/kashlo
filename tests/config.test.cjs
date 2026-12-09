@@ -1780,31 +1780,11 @@ test("payment UI manages optional accounts/apps without losing transaction field
     /id="entryPaymentMethod" required/,
   );
   assert.equal(element("#entryPaymentMethod").required, false);
-  assert.equal(element("#paymentNameControls").hidden, false);
   element("#entryDescription").value = "Unsubmitted purchase";
   element("#entryAmount").value = "234";
-  element("#newEntryPaymentType").onclick();
-  element("#entryPaymentTypeName").value = "Cheque";
-  await element("#entrySavePaymentType").onclick();
-  assert.equal(element("#entryPaymentMethod").value, "Cheque");
-  assert.equal(element("#entryPaymentDetail").required, false);
-  assert.equal(element("#entryPaymentTypeCreator").hidden, true);
+  assert.doesNotMatch(element("#modalContainer").innerHTML, /id="(?:newEntryPaymentType|newPaymentName|inlinePayment)"/);
   assert.equal(element("#entryDescription").value, "Unsubmitted purchase");
   assert.equal(element("#entryAmount").value, "234");
-  assert.ok(f.context.getData().config.paymentMethods.includes("Cheque"));
-  element("#entryPaymentMethod").value = "";
-  element("#entryPaymentMethod").onchange();
-  // Create a reusable choice without selecting a payment method first.
-  element("#newPaymentName").onclick();
-  element("#inlinePaymentType").value = "Card";
-  element("#inlinePaymentName").value = "New debit card";
-  await element("#saveInlinePayment").onclick();
-  assert.equal(element("#entryPaymentMethod").value, "Card");
-  assert.equal(element("#entryPaymentDetail").value, "New debit card");
-  assert.ok(f.context.getData().paymentOptions.Card.includes("New debit card"));
-  element("#entryPaymentMethod").value = "";
-  element("#entryPaymentMethod").onchange();
-  assert.equal(element("#entryPaymentMethod").value, "");
   for (const [method, label, name] of [
     ["Bank transfer", "Payment account / app", "Savings"],
     ["Card", "Payment account / app", "Visa"],
@@ -1866,7 +1846,6 @@ test("payment UI manages optional accounts/apps without losing transaction field
   element("#entryType").onchange();
   assert.equal(element("#paymentMethodField").hidden, true);
   assert.equal(element("#paymentDetailField").hidden, true);
-  assert.equal(element("#paymentNameControls").hidden, true);
   assert.equal(element("#entryPaymentMethod").required, false);
   assert.equal(element("#entryPaymentDetail").required, false);
   assert.match(element("#knownDescriptions").innerHTML, /Jio recharge/);
@@ -1885,9 +1864,12 @@ test("payment UI manages optional accounts/apps without losing transaction field
   element("#entryDate").value = "2026-10-14";
   element("#entryAmount").value = "135";
   element("#entryCategory").value = "Food";
-  element("#newPaymentName").onclick();
-  element("#inlinePaymentName").value = "Google Pay";
-  await element("#saveInlinePayment").onclick();
+  // New reusable names are created in Manage before selecting them in the form.
+  await f.context.managePaymentOption({ action: "add", method: "UPI", name: "Google Pay", requestId: "manage_added_test_app" });
+  await vm.runInContext("refresh()", browser);
+  element("#entryPaymentMethod").value = "UPI";
+  element("#entryPaymentMethod").onchange();
+  element("#entryPaymentDetail").value = "Google Pay";
   assert.equal(element("#entryPaymentDetail").value, "Google Pay");
   assert.equal(element("#entryAmount").value, "135");
   assert.equal(element("#entryDate").value, "2026-10-14");
@@ -1948,7 +1930,6 @@ test("payment UI manages optional accounts/apps without losing transaction field
   element("#entryPaymentMethod").value = "Cash";
   element("#entryPaymentMethod").onchange();
   assert.equal(element("#paymentDetailField").hidden, true);
-  assert.equal(element("#paymentNameControls").hidden, false);
   assert.equal(element("#entryPaymentDetail").required, false);
   assert.equal(element("#entryPaymentDetail").value, "");
   await element("#entryForm").onsubmit({ preventDefault() {} });
