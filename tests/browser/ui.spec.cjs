@@ -613,3 +613,31 @@ test('Automatic entries opens with existing schedules and missing dates', async 
   await expect(page.locator('#automaticDescriptionTrigger')).toContainText('Sample monthly item');
   await expect(page.locator('#automaticFirstDate')).toHaveValue(date(23));
 });
+
+test('Manage search and Edit remain interactive after repeated dialog dismissal and refresh', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await navigate(page, 'payments');
+  const search = page.locator('#lookupSearch');
+  const edit = page.getByRole('button', { name: 'Edit Sample meal', exact: true });
+  for (const dismissal of ['cancel', 'close', 'escape', 'save', 'cancel']) {
+    await search.click();
+    await expect(search).toBeFocused();
+    await search.fill('meal');
+    await edit.click();
+    await expect(page.locator('#manageChoiceName')).toBeFocused();
+    if (dismissal === 'escape') await page.keyboard.press('Escape');
+    else if (dismissal === 'close') await page.locator('dialog .close').click();
+    else if (dismissal === 'save') await page.locator('#saveManageChoice').click();
+    else await page.locator('#cancelManageChoice').click();
+    await expect(page.locator('dialog:modal')).toHaveCount(0);
+    await search.click();
+    await expect(search).toBeFocused();
+    await search.fill('meal');
+  }
+  await page.locator('#refreshButton').click();
+  await expect(page.locator('#refreshButton')).toBeEnabled();
+  await search.click();
+  await expect(search).toBeFocused();
+  await edit.click();
+  await expect(page.locator('#manageChoiceName')).toBeFocused();
+});
