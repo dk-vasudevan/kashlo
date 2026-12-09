@@ -245,3 +245,12 @@ The first due date sets the day for each month. A schedule starting on the 31st 
 Open **Review → Automatic entries** to accept with **Okay**, edit with **Correct transaction**, or delete a recorded transaction after confirmation. Deleting an entry keeps it from being added again for the same scheduled month. Pause or remove a schedule in Manage to stop future entries. Removing a schedule keeps entries already recorded. Edits affect future unrecorded occurrences.
 
 If an automatic write is interrupted, Kashlo keeps its occurrence receipt and displays a warning in Review and Manage. Check the journal before entering that occurrence manually. Refresh again if the app says more entries remain due.
+
+
+## Review expense groups
+
+Open **Review → Expense group review** to change a group's status: **Not started**, **In progress**, or **Completed**. A new group starts as Not started. Saving its first transaction changes it to In progress. Mark it Completed manually once all payments are settled.
+
+Completed groups stay in reports and keep their existing transaction tags. They are hidden from new transaction and bulk group choices. You can still edit a transaction already in a completed group. Change the group back to In progress in Review to add more payments. Removing transactions does not reset its status. Existing groups with transactions begin as In progress; empty groups begin as Not started.
+
+Automatic schedules cannot add new transactions to completed groups. Reopen the group, change the schedule's group, or pause the schedule in Manage if it reports this warning.

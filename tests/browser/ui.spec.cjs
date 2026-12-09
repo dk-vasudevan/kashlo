@@ -16,7 +16,7 @@ const snapshot = {
   mappings: { expense: [{ description: 'Sample meal', category: 'Food' }],
     income: [{ description: 'Sample salary', category: 'Salary' }],
     investment: [{ description: 'Sample fund', category: 'Investments' }] },
-  trips: ['Sample project'], paymentOptions: { Card: ['Sample card'], UPI: [], 'Bank transfer': [] },
+  trips: ['Sample project'], groupStatuses: [{ name: 'Sample project', status: 'Not started' }], paymentOptions: { Card: ['Sample card'], UPI: [], 'Bank transfer': [] },
   monthStatus: Array(12).fill('Not reviewed'),
   transactions: Array.from({ length: 30 }, (_, i) => ({
     type: 'expense', row: i + 2, fingerprint: 'fictional-' + i,
@@ -49,8 +49,14 @@ async function openApp(page) {
             if (method === 'saveAutomaticEntry' && args.action === 'save') {
               window.__snapshot.automaticEntries = [{ ...args, id: args.id || 'sample-created-schedule', active: true }];
             }
+            if (method === 'setGroupStatus') {
+              window.__snapshot.groupStatuses = window.__snapshot.groupStatuses.filter(record => record.name !== args.name);
+              window.__snapshot.groupStatuses.push({ name: args.name, status: args.status });
+              result = { name: args.name, status: args.status, ok: true };
+            }
             if (method === 'createExpenseGroup') {
               window.__snapshot.trips.push(args.name);
+              window.__snapshot.groupStatuses.push({ name: args.name, status: 'Not started' });
               result = { name: args.name, groups: window.__snapshot.trips, created: true };
             }
             if (method === 'addPaymentType') {
@@ -70,6 +76,8 @@ async function openApp(page) {
               if (args.kind === 'description') window.__snapshot.mappings[args.type].push({ description: args.name, category });
             }
             if (method === 'addTransaction') {
+              const group = window.__snapshot.groupStatuses.find(record => record.name === args.trip);
+              if (group?.status === 'Not started') group.status = 'In progress';
               window.__snapshot.transactions.push({ ...args, row: window.__snapshot.transactions.length + 2,
                 amount: Number(args.amount), fingerprint: 'sample-new-' + args.requestId,
                 issues: [], decision: 'Pending', reviewNote: '', duplicateGroup: '' });
@@ -819,4 +827,57 @@ test('Manage creation popups guard pending saves and preserve input after a fail
     await expect(page.locator(save)).toBeEnabled();
     await page.locator(cancel).click();
   }
+});
+
+
+test('Review edits group status and new-entry choices exclude completed groups while historical edits keep tags', async ({ page }) => {
+  await page.evaluate(() => {
+    state.data.trips = ['Sample active group', 'Sample new group', 'Sample completed group'];
+    state.data.groupStatuses = [
+      { name: 'Sample active group', status: 'In progress' },
+      { name: 'Sample new group', status: 'Not started' },
+      { name: 'Sample completed group', status: 'Completed' },
+    ];
+    state.data.transactions[0].trip = 'Sample completed group';
+    __snapshot = structuredClone(state.data);
+  });
+  await navigate(page, 'review');
+  await expect(page.getByRole('heading', { name: 'Monthly completeness' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Expense group review' })).toBeVisible();
+  const status = page.getByLabel('Status for expense group Sample active group', { exact: true });
+  await status.selectOption('Completed');
+  await expect(status).toBeEnabled();
+  const call = await page.evaluate(() => __calls.filter(call => call.method === 'setGroupStatus').at(-1));
+  expect(call.args).toMatchObject({ name: 'Sample active group', status: 'Completed', previousStatus: 'In progress' });
+  await page.locator('#newButton').click();
+  await expect(page.locator('#entryTrip option')).toHaveText(['No expense group', 'Sample new group']);
+  await page.locator('#cancelEntry').click();
+  await page.evaluate(() => openEntry(state.data.transactions[0]));
+  await expect(page.locator('#entryTrip')).toHaveValue('Sample completed group');
+  await expect(page.locator('#entryTrip option')).toHaveText(['No expense group', 'Sample new group', 'Sample completed group']);
+  await page.locator('#cancelEntry').click();
+  await status.selectOption('In progress');
+  await expect(status).toBeEnabled();
+  await page.locator('#newButton').click();
+  await expect(page.locator('#entryTrip option')).toHaveText(['No expense group', 'Sample active group', 'Sample new group']);
+  await page.locator('#cancelEntry').click();
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="groups"]').click();
+  await expect(page.locator('.reviewitem').filter({ hasText: 'Sample completed group' })).toContainText('Completed');
+});
+
+test('group review preserves the previous status on failure and updates status after a saved new transaction', async ({ page }) => {
+  await navigate(page, 'review');
+  const status = page.getByLabel('Status for expense group Sample project', { exact: true });
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  await status.selectOption('Completed');
+  await expect(status).toBeDisabled();
+  await page.evaluate(() => __pendingSave.failure({ message: 'Sample status failure' }));
+  await expect(status).toHaveValue('Not started');
+  await expect(status).toBeEnabled();
+  await page.evaluate(() => { __saveMode = 'success'; });
+  await fillEntry(page, 'Sample group payment', 25);
+  await page.locator('#saveEntry').click();
+  await expect(page.locator('#saveQueueContainer')).toContainText('Saved');
+  await expect(status).toHaveValue('In progress');
 });

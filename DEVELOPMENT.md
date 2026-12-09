@@ -175,3 +175,10 @@ New reusable descriptions and description renames are checked across the other j
 ## Review presentation
 
 Review uses server-provided `duplicateGroup` identifiers to draw separate matching groups, including accepted members as comparison context. Visual grouping preserves the flagged snapshot's action indexes and note IDs. Only pending duplicate candidates offer deletion, and a lone loaded member offers no duplicate deletion. Missing/invalid details show correction guidance instead of Okay or duplicate deletion. Bulk Okay changes only exact pending duplicate groups; standalone correction decisions and notes remain untouched. Monthly completeness remains below the review queue.
+
+
+## Expense group review status
+
+The additive **Expense Group Status** sheet stores literal **Expense group** and **Status** columns. The initial snapshot uses existing journal tags to initialize missing group records once. New groups start Not started; successful transaction appends, moves, or changed group assignments activate them. Status does not reset after deletion. Only an explicit Review action completes or reopens a group. Renames retain status and removals clear it.
+
+`setGroupStatus` uses workspace authorization, a write lock, request receipts, and an expected previous status. Completed destinations are rejected in transaction, bulk, and schedule validation; an existing transaction may retain its own completed group when corrected. Reports and transaction filters continue to include all groups.

@@ -2727,6 +2727,10 @@
       // Sum transaction amounts with nonnumeric values treated as zero; return an empty row list before loading.
       const sum = (a) => a.reduce((s, t) => s + (Number(t.amount) || 0), 0),
         rows = () => state.data?.transactions || [];
+      const groupStatus = name => state.data?.groupStatuses?.find(record => record.name === name)?.status ||
+        (rows().some(entry => entry.type === "expense" && entry.trip === name) ? "In progress" : "Not started");
+      const availableGroups = (retained = "") => (state.data?.trips || [])
+        .filter(name => groupStatus(name) !== "Completed" || name === retained);
       // Filter by the selected zero-based month in the configured year.
       const monthly = (type, month = state.month) =>
         rows().filter(
@@ -2951,6 +2955,7 @@
             else if (name === "deleteTransactions") runner.deleteTransactions(args);
             else if (name === "updateTransactions") runner.updateTransactions(args);
             else if (name === "setMonthStatus") runner.setMonthStatus(args);
+            else if (name === "setGroupStatus") runner.setGroupStatus(args);
             else reject(new Error("Unknown action."));
           });
           success = true;
@@ -4275,6 +4280,10 @@
             "Unexpected expense group response. Refresh and check the sheet.",
           );
         state.data.trips = result.groups;
+        if (result.created) {
+          state.data.groupStatuses ||= [];
+          state.data.groupStatuses.push({ name: result.name, status: "Not started" });
+        }
         return result;
       }
 
@@ -4318,7 +4327,7 @@
           '<div class="cardhead automatic-heading"><h2>Expense groups</h2><button type="button" class="button" id="addExpenseGroup" aria-haspopup="dialog">+ Add expense group</button></div>' +
           '<div class="card" style="margin-top:23px"><div class="cardhead"><h2>Saved expense groups</h2><span class="pill">' +
           groups.length + ' saved</span></div>' + (groups.length ? groups.map(name =>
-            '<div class="reviewitem"><span>' + esc(name) + '</span>' +
+            '<div class="reviewitem"><div><strong>' + esc(name) + '</strong> <span class="pill' + (groupStatus(name) === "Completed" ? ' green' : '') + '">' + esc(groupStatus(name)) + '</span></div>' +
             manageChoiceActions({ kind: "group", name }) + '</div>').join('') :
             '<p>No expense groups added yet.</p>') + '</div>';
       }
@@ -4520,7 +4529,7 @@
           '<div class="field"><label for="automaticAmount">Amount</label><input id="automaticAmount" type="number" inputmode="decimal" min="0.01" step="0.01" max="' + settings().limits.maximumAmount + '" required></div>' +
           searchableChoice("automaticCategory", "Category") +
           '<div class="field"><label for="automaticFirstDate">First due date</label><input id="automaticFirstDate" type="date" min="' + settings().year + '-01-01" max="' + settings().year + '-12-31" required><small>Repeats on this day each month.</small></div>' +
-          '<div class="field" id="automaticGroupField"><label for="automaticGroup">Expense group (optional)</label><select id="automaticGroup"><option value="">No group</option>' + selectOptions(state.data.trips || [], "") + '</select></div>' +
+          '<div class="field" id="automaticGroupField"><label for="automaticGroup">Expense group (optional)</label><select id="automaticGroup"><option value="">No group</option>' + selectOptions(availableGroups(), "") + '</select></div>' +
           '<div class="field" id="automaticMethodField"><label for="automaticMethod">Payment method (optional)</label><select id="automaticMethod"><option value="">Not recorded</option>' + selectOptions(paymentMethods(), "") + '</select></div>' +
           '<div class="field" id="automaticDetailField"><label for="automaticDetail">Account / app (optional)</label><select id="automaticDetail"></select></div>' +
           '<div class="field full"><label for="automaticNotes">Notes (optional)</label><textarea id="automaticNotes" maxlength="' + settings().limits.noteLength + '"></textarea></div></div>' +
@@ -4609,6 +4618,8 @@
           $("#automaticAmount").value = entry.amount;
           $("#automaticCategory").value = entry.category;
           $("#automaticFirstDate").value = entry.firstDate;
+          if (entry.trip && !availableGroups().includes(entry.trip))
+            $("#automaticGroup").innerHTML += selectOptions([entry.trip], entry.trip);
           $("#automaticGroup").value = entry.trip || "";
           $("#automaticNotes").value = entry.notes || "";
           $("#automaticMethod").value = paymentMethods().includes(entry.paymentMethod) ? entry.paymentMethod : "";
@@ -5310,6 +5321,12 @@
               "</select></td></tr>",
           ).join("") +
           "</tbody></table></div></div>";
+        output += '<section class="card" style="margin-top:23px" aria-labelledby="groupReviewTitle"><div class="cardhead"><div><h2 id="groupReviewTitle">Expense group review</h2><p>Groups start automatically when their first transaction is added. Mark Completed once all payments are settled. Reopen a group here to add more transactions.</p></div></div>' +
+          ((state.data?.trips || []).length ? '<div class="tablewrap"><table><thead><tr><th>Expense group</th><th>Status</th></tr></thead><tbody>' +
+            state.data.trips.map((name, index) => '<tr><td style="white-space:normal;overflow-wrap:anywhere">' + esc(name) +
+              '</td><td><select class="period group-status" data-group-index="' + index + '" aria-label="Status for expense group ' + esc(name) + '">' +
+              selectOptions(settings()?.groupStatuses || ["Not started", "In progress", "Completed"], groupStatus(name)) + '</select></td></tr>').join('') +
+            '</tbody></table></div>' : '<p>No expense groups yet. Add one in Manage → Expense groups.</p>') + '</section>';
         return output;
       }
       function viewContent(flagged) {
@@ -5790,6 +5807,23 @@
             if (!state.saveBusy && entry && pendingReviewDuplicate(entry)) openDelete(entry);
           };
         });
+        document.querySelectorAll(".group-status").forEach(select => {
+          const name = state.data.trips[Number(select.dataset.groupIndex)];
+          select.value = groupStatus(name);
+          select.onchange = async () => {
+            const previous = groupStatus(name);
+            if (state.saveBusy) { select.value = previous; return; }
+            setSaveBusy(true);
+            select.disabled = true;
+            try {
+              const result = await rpc("setGroupStatus", { name, status: select.value, previousStatus: previous, requestId: id() });
+              state.data.groupStatuses = (state.data.groupStatuses || []).filter(record => record.name !== name);
+              state.data.groupStatuses.push({ name, status: result.status });
+              toast("Expense group status updated.");
+            } catch (error) { select.value = previous; toast(error.message, true); }
+            finally { select.disabled = false; setSaveBusy(false); }
+          };
+        });
         // Send month index + 1 to the server; restore the previous displayed status if saving fails.
         document.querySelectorAll(".month-status").forEach(
           (s) =>
@@ -6159,7 +6193,7 @@
           $("#tripField").hidden = type !== "expense";
           $("#entryTrip").innerHTML =
             '<option value="">No expense group</option>' +
-            selectOptions(state.data?.trips || [], "");
+            selectOptions(availableGroups(transaction?.type === "expense" ? transaction.trip : ""), "");
           if (type === "investment")
             $("#entryCategory").value = (state.data?.categories?.investment || [])[0] || "";
         }
@@ -6188,7 +6222,7 @@
         };
         populate();
         // New expenses opened from a group detail view start with that group selected.
-        if (!transaction && isGroupDashboard() && state.trip)
+        if (!transaction && isGroupDashboard() && availableGroups().includes(state.trip))
           $("#entryTrip").value = state.trip;
         if (transaction) {
           $("#entryDate").value = transaction.date;
@@ -6548,7 +6582,7 @@
           field('description', '<label for="bulkDescription">Description for selected transactions</label><input id="bulkDescription" type="text" maxlength="' + config.limits.descriptionLength + '" list="bulkKnownDescriptions" autocomplete="off" placeholder="Choose or type a description"><datalist id="bulkKnownDescriptions"></datalist><small>Type to find a saved description, or clear the field to see all saved descriptions.</small>', !singleType, !singleType ? 'Select one journal to update descriptions.' : 'The same description will be applied to all selected transactions. Categories stay unchanged unless you also select Category.') +
           field('payment', select('bulkPaymentMethod', 'Payment method', '<option value="">Clear payment details</option>' + selectOptions(paymentMethods(), '')) + select('bulkPaymentDetail', 'Account / app (optional)', '<option value="">No account / app</option>'), types.has('income'), types.has('income') ? 'Select expenses or investments to update payment details.' : 'The chosen method and account / app replace both payment fields.') +
           field('category', select('bulkCategory', 'Category', '<option value="">Choose a category</option>' + selectOptions(state.data?.categories?.[singleType] || [], '')), !singleType, !singleType ? 'Select one journal to update categories.' : '') +
-          field('trip', select('bulkTrip', 'Expense group', '<option value="">Clear expense group</option>' + selectOptions(state.data?.trips || [], '')), singleType !== 'expense', singleType !== 'expense' ? 'Select expenses only to update expense groups.' : '') +
+          field('trip', select('bulkTrip', 'Expense group', '<option value="">Clear expense group</option>' + selectOptions(availableGroups(), '')), singleType !== 'expense', singleType !== 'expense' ? 'Select expenses only to update expense groups.' : '') +
           field('notes', select('bulkNotesMode', 'Action', '<option value="replace">Replace notes</option><option value="clear">Clear notes</option>') + '<label for="bulkNotes">Notes</label><textarea id="bulkNotes" maxlength="' + config.limits.noteLength + '"></textarea>') +
           field('amount', '<label for="bulkAmount">New amount for each transaction</label><input id="bulkAmount" type="number" inputmode="decimal" min="0.01" step="0.01" max="' + config.limits.maximumAmount + '"><small>Every selected transaction will have this same amount.</small>') +
           field('date', '<label for="bulkDate">New date for each transaction</label><input id="bulkDate" type="date" min="' + config.year + '-01-01" max="' + config.year + '-12-31">') +

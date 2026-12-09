@@ -414,6 +414,7 @@ function clientConfig_(zone) {
     categories: workspaceConfig_().categories,
     reviewHelp: workspaceConfig_().reviewHelp,
     monthStatuses: workspaceConfig_().monthStatuses,
+    groupStatuses: workspaceConfig_().groupStatuses,
     paymentMethods: workspaceConfig_().paymentMethods,
     limits: {
       maximumAmount: workspaceConfig_().limits.maximumAmount,
@@ -973,7 +974,7 @@ function missingLabelIssues_(values) {
   if (!String(values[c.category - 1] || "").trim()) issues.push("Missing category");
   return issues;
 }
-// Read-only endpoint used for the initial load and manual refresh.
+// Initial load and refresh also process due schedules and initialize missing metadata records.
 // Return transactions, review issues, dropdown options, mappings, month statuses, and the sheet URL.
 // Sheet column numbers are one-based; arrays returned by getValues are zero-based.
 function getData() {
@@ -1104,6 +1105,8 @@ function dataSnapshot_() {
   // Monthly completeness is stored in the existing dashboard rather than inferred from totals.
   const dashboard = requiredSheet_(book, workspaceConfig_().dashboardSheet);
   // Expense groups come from Item & Category column H; dashboard F12:F23 holds January through December.
+  const groups = options_(mapping, workspaceConfig_().layout.lookup.trips, lookupRows.get(mapping));
+  const groupStatuses = groupStatuses_(book, groups, transactions);
   return {
     workspaceRevision: workspaceRecord_()?.revision || 0,
     year: workspaceConfig_().year,
@@ -1127,11 +1130,8 @@ function dataSnapshot_() {
     savedAmounts: savedAmounts_(book),
     automaticEntries: automaticEntries_(book).filter(entry => !entry.deleted),
     paymentOptions: paymentOptions_(book, paymentMethods, paymentRecords),
-    trips: options_(
-      mapping,
-      workspaceConfig_().layout.lookup.trips,
-      lookupRows.get(mapping),
-    ),
+    trips: groups,
+    groupStatuses,
     monthStatus: dashboard
       .getRange(
         workspaceConfig_().layout.dashboard.firstMonthRow,
@@ -1242,7 +1242,7 @@ function assertDescriptionJournal_(book, type, name) {
 }
 
 // Share the same validation for new entries and corrections. No cells are changed here.
-function transactionValues_(book, input, recordedDescription = null) {
+function transactionValues_(book, input, recordedDescription = null, recordedGroup = "") {
   const description = String(input.description || "").trim(),
     amount = Number(input.amount),
     date = dateSerial_(input.date),
@@ -1306,6 +1306,8 @@ function transactionValues_(book, input, recordedDescription = null) {
   let trip = input.type === "expense" ? String(input.trip || "").trim() : "";
   if (trip && !options_(lookup, lookupColumns.trips, mappings).includes(trip))
     throw new Error("Choose an existing expense group, or add one in Manage → Expense groups first.");
+  if (trip && groupStatus_(book, trip) === "Completed" && normalized_(trip) !== normalized_(recordedGroup))
+    throw new Error("This expense group is completed. Reopen it in Review before adding transactions.");
   const payment = paymentValues_(book, input);
   const aliases =
     input.type === "expense" && !match
@@ -1382,6 +1384,7 @@ function appendTransaction_(book, sheet, values, type) {
   const row = Math.max(last + 1, columns.firstDataRow);
   ensureJournalCapacity_(sheet, row, book);
   writeTransaction_(sheet, row, values, type);
+  if (type === "expense") activateExpenseGroup_(book, values.trip);
   // Remember a genuinely new description once for subsequent automatic categorization.
   // Append a new description/category pair to lookup A:B, extending the lookup sheet if necessary.
   if (!match && !values.legacyDescription && values.rememberDescription !== false) {
@@ -1625,6 +1628,7 @@ function updateTransaction(input) {
       return { ...result, moved: true, sourceType, sourceRow: current.row };
     }
     writeTransaction_(current.sheet, current.row, values, input.type);
+    if (input.type === "expense" && normalized_(values.trip) !== normalized_(current.values[c.trip - 1])) activateExpenseGroup_(book, values.trip);
     literal_(current.sheet.getRange(current.row, c.decision), "Pending");
     return { ok: true, type: input.type, row: current.row };
   }, () => {
@@ -1637,7 +1641,8 @@ function updateTransaction(input) {
       target.paymentMethod = current.values[c.paymentMethod - 1];
       target.paymentDetail = current.values[c.paymentDetail - 1];
     }
-    return { book, current, values: transactionValues_(book, target, current.values[workspaceConfig_().layout.journal.description - 1]) };
+    return { book, current, values: transactionValues_(book, target, current.values[workspaceConfig_().layout.journal.description - 1],
+      !moving && sourceType === "expense" ? current.values[workspaceConfig_().layout.journal.trip - 1] : "") };
   });
 }
 
@@ -1715,6 +1720,8 @@ function updateTransactions(input) {
       });
       writeReviewDecisions_(sheet, entries.map(entry => entry.row), "Pending");
     });
+    const assigned = new Set(plan.filter(({ current, patch }) => patch.trip && normalized_(patch.trip) !== normalized_(current.values[c.trip - 1])).map(({ patch }) => patch.trip));
+    if (assigned.size) { const book = book_(); assigned.forEach(name => activateExpenseGroup_(book, name)); }
     return { ok: true, count: plan.length };
   }, () => {
     if (!Array.isArray(input.entries) || !input.entries.length || input.entries.length > 500)
@@ -1779,6 +1786,8 @@ function updateTransactions(input) {
         }
         if (has("trip")) {
           if (typeof changes.trip !== "string" || (changes.trip && !allowed.groups.includes(changes.trip))) throw new Error("Choose an existing expense group.");
+          if (changes.trip && groupStatus_(book, changes.trip) === "Completed" && normalized_(changes.trip) !== normalized_(current.values[c.trip - 1]))
+            throw new Error("This expense group is completed. Reopen it in Review before adding transactions.");
           patch.trip = changes.trip;
         }
       }
@@ -2009,6 +2018,73 @@ function bulkReview(input) {
   });
 }
 
+// One status per reusable expense group. Missing records are initialized only once;
+// later transaction deletion never silently resets a manually reviewed status.
+function groupStatusRecords_(book) {
+  const sheet = book.getSheetByName(workspaceConfig_().groupStatusesSheet);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getDisplayValues().flatMap((row, index) =>
+    row[0] ? [{ name: row[0], status: workspaceConfig_().groupStatuses.includes(row[1]) ? row[1] : "Not started", row: index + 2 }] : []);
+}
+function groupStatus_(book, name, records = groupStatusRecords_(book)) {
+  return records.find(record => normalized_(record.name) === normalized_(name))?.status || "Not started";
+}
+function groupStatusSheet_(book) {
+  let sheet = book.getSheetByName(workspaceConfig_().groupStatusesSheet);
+  if (!sheet) {
+    sheet = automaticStorage_(book, workspaceConfig_().groupStatusesSheet, ["Expense group", "Status"]);
+    sheet.setFrozenRows(1);
+    sheet.getRange(1, 1, 1, 2).setFontWeight("bold").setBackground("#d9eadf");
+    sheet.setColumnWidth(1, 240);
+    sheet.setColumnWidth(2, 150);
+  }
+  return sheet;
+}
+function writeGroupStatus_(book, name, status) {
+  const sheet = groupStatusSheet_(book);
+  const existing = groupStatusRecords_(book).find(record => normalized_(record.name) === normalized_(name));
+  const row = existing?.row || Math.max(2, sheet.getLastRow() + 1);
+  if (row > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), row - sheet.getMaxRows());
+  sheet.getRange(row, 1, 1, 2).setRichTextValues([[name, status].map(value => SpreadsheetApp.newRichTextValue().setText(value).build())]);
+}
+function removeGroupStatus_(book, name) {
+  const sheet = book.getSheetByName(workspaceConfig_().groupStatusesSheet);
+  if (!sheet) return;
+  groupStatusRecords_(book).filter(record => normalized_(record.name) === normalized_(name))
+    .sort((a, b) => b.row - a.row).forEach(record => sheet.deleteRows(record.row, 1));
+}
+function groupStatuses_(book, groups, transactions) {
+  const records = new Map(groupStatusRecords_(book).map(record => [normalized_(record.name), record.status]));
+  const used = new Set(transactions.filter(entry => entry.type === "expense" && entry.trip).map(entry => normalized_(entry.trip)));
+  const result = groups.map(name => ({ name, status: records.get(normalized_(name)) ||
+    (used.has(normalized_(name)) ? "In progress" : "Not started") }));
+  const missing = result.filter(record => !records.has(normalized_(record.name)));
+  if (missing.length) {
+    const sheet = groupStatusSheet_(book), first = Math.max(2, sheet.getLastRow() + 1), last = first + missing.length - 1;
+    if (last > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), last - sheet.getMaxRows());
+    sheet.getRange(first, 1, missing.length, 2).setRichTextValues(missing.map(record =>
+      [record.name, record.status].map(value => SpreadsheetApp.newRichTextValue().setText(value).build())));
+  }
+  return result;
+}
+function activateExpenseGroup_(book, name) {
+  if (name && groupStatus_(book, name) === "Not started") writeGroupStatus_(book, name, "In progress");
+}
+function setGroupStatus(input) {
+  if (!input || typeof input !== "object") throw new Error("Choose an expense group.");
+  return withWorkspaceWrite_(input, plan => {
+    writeGroupStatus_(plan.book, plan.name, input.status);
+    return { ok: true, name: plan.name, status: input.status };
+  }, () => {
+    const book = book_();
+    const names = options_(requiredSheet_(book, workspaceConfig_().lookupSheets.expense), workspaceConfig_().layout.lookup.trips);
+    const name = names.find(name => normalized_(name) === normalized_(input.name));
+    if (!name || !workspaceConfig_().groupStatuses.includes(input.status)) throw new Error("Choose a valid expense group and status.");
+    if (input.previousStatus !== groupStatus_(book, name)) throw new Error("This group status changed. Refresh before updating it.");
+    return { book, name };
+  });
+}
+
 // Create a reusable expense group in lookup column H. Keep existing names and tags
 // intact, and return a canonical existing name for case-insensitive duplicates.
 function createExpenseGroup(input) {
@@ -2073,6 +2149,7 @@ function createExpenseGroup(input) {
     literal_(cell, name);
     cell.setWrap(true);
     lookup.autoResizeRows(row, 1);
+    writeGroupStatus_(book, name, "Not started");
     return { ok: true, created: true, name, groups };
   });
 }
@@ -2676,6 +2753,7 @@ function manageChoice(input) {
   return withWorkspaceWrite_(input, plan => {
     const { book, name, newName } = plan;
     if (input.kind === "group") {
+      if (input.action === "edit") writeGroupStatus_(book, newName, groupStatus_(book, name));
       // Update matching tags before the master name; interrupted changes can be
       // reconciled against the old choice. Never change entire financial rows.
       for (const { start, count } of consecutiveRows_(plan.taggedRows)) {
@@ -2688,6 +2766,7 @@ function manageChoice(input) {
       replaceChoiceColumn_(plan.sheet, plan.column,
         plan.groups.flatMap(group => normalized_(group) === normalized_(name)
           ? (input.action === "edit" ? [newName] : []) : [group]));
+      if (input.action === "remove" || normalized_(name) !== normalized_(newName)) removeGroupStatus_(book, name);
       return { ok: true };
     }
     if (input.kind === "paymentType" || input.kind === "paymentName") {
