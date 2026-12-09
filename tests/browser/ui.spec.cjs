@@ -30,6 +30,9 @@ const pageErrors = new WeakMap();
 
 async function openApp(page) {
   await page.addInitScript(({ snapshot }) => {
+    // Simulate server preference persistence across reloads with fictional booleans only.
+    // The sandboxed iframe test has an opaque origin and cannot access storage.
+    try { snapshot.transactionFormOptions = JSON.parse(sessionStorage.getItem("fictional-form-options") || "null") || snapshot.transactionFormOptions; } catch (_) {}
     window.__snapshot = snapshot;
     window.__calls = [];
     window.__saveMode = 'success';
@@ -49,6 +52,7 @@ async function openApp(page) {
             if (method === 'saveAutomaticEntry' && args.action === 'save') {
               window.__snapshot.automaticEntries = [{ ...args, id: args.id || 'sample-created-schedule', active: true }];
             }
+            if (method === 'saveTransactionFormOptions') { window.__snapshot.transactionFormOptions = structuredClone(args.options); try { sessionStorage.setItem('fictional-form-options', JSON.stringify(args.options)); } catch (_) {} result = { ok: true, options: args.options }; }
             if (method === 'setMonthStatus') window.__snapshot.monthStatus[args.month - 1] = args.status;
             if (method === 'setGroupStatus') {
               window.__snapshot.groupStatuses = window.__snapshot.groupStatuses.filter(record => record.name !== args.name);
@@ -959,22 +963,21 @@ test('queued bulk payloads are immutable and unconfirmed writes never replay aut
   await expect(page.locator('#retryUnconfirmedSave')).toHaveCount(0);
 });
 
-test('late inline creation updates choices without changing a replacement transaction form', async ({ page }) => {
+test('transaction form selects saved payment choices and creates them only in Manage', async ({ page }) => {
   await page.locator('#newButton').click();
-  await page.locator('#newEntryPaymentType').click();
-  await page.locator('#entryPaymentTypeName').fill('Sample deferred wallet');
-  await page.evaluate(() => { __saveMode = 'pending'; });
-  await page.locator('#entrySavePaymentType').click();
+  await expect(page.locator('#newEntryPaymentType, #newPaymentName, #inlinePayment')).toHaveCount(0);
+  await page.locator('#entryPaymentMethod').selectOption('Card');
+  await page.locator('#entryPaymentDetail').selectOption('Sample card');
+  await expect(page.locator('#entryPaymentDetail')).toHaveValue('Sample card');
   await page.locator('#cancelEntry').click();
-  await fillEntry(page, 'Sample replacement draft', 63);
-  await page.locator('#entryPaymentMethod').selectOption('Cash');
-  await page.evaluate(() => __pendingSave.success({ ok: true }));
-  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
-  await expect(page.locator('#entryDescription')).toHaveValue('Sample replacement draft');
-  await expect(page.locator('#entryPaymentMethod')).toHaveValue('Cash');
-  await expect(page.locator('#entryAmount')).toHaveValue('63');
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="payments"]').click();
+  await page.locator('#addManagePaymentMethod').click();
+  await expect(page.locator('#managePaymentTypeName')).toBeVisible();
+  await page.locator('#cancelPaymentMethod').click();
+  await page.locator('#addManagePaymentAccount').click();
+  await expect(page.locator('#paymentOptionName')).toBeVisible();
 });
-
 
 test('queued master saves do not reset a newer journal filter or draft', async ({ page }) => {
   await navigate(page, 'payments');
@@ -1010,4 +1013,111 @@ test('duplicate Manage submission is ignored without locking the replacement for
   await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
   await expect(page.locator('#groupName')).toHaveValue('Sample next group draft');
   expect(await page.evaluate(() => state.saveBusy)).toBe(false);
+});
+
+test('header actions remain visible and usable after scrolling', async ({ page }) => {
+  await openApp(page);
+  await navigate(page, 'transactions');
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(() => page.locator('.topbar').evaluate(header => Math.round(header.getBoundingClientRect().top))).toBe(0);
+  const add = page.getByRole('button', { name: 'Add transaction', exact: true });
+  const refresh = page.getByRole('button', { name: 'Refresh from Google Sheet', exact: true });
+  await expect(add.locator('svg')).toBeVisible();
+  await expect(refresh.locator('svg')).toBeVisible();
+  for (const button of [add, refresh]) {
+    const box = await button.boundingBox();
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+  }
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(refresh.locator('svg')).toBeVisible();
+  await add.click();
+  await expect(page.locator('#entryForm')).toBeVisible();
+});
+
+test('transaction form options hide optional new-entry fields and calculator respects Notes', async ({ page }) => {
+  await openApp(page);
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="form"]').click();
+  for (const key of ['payments', 'groups', 'notes']) await page.locator('#formOption_' + key).uncheck();
+  await page.locator('#saveTransactionFormOptions').click();
+  await expect.poll(() => page.evaluate(() => __snapshot.transactionFormOptions?.notes)).toBe(false);
+  await page.reload();
+  await expect(page.locator('#connectionLabel')).toHaveText('Connected to Google Sheets');
+  await page.evaluate(() => {
+    state.data.savedAmounts = [{ type: 'expense', description: 'Sample meal', amounts: [12], paymentMethod: 'Card', paymentDetail: 'Sample card' }];
+  });
+  await page.locator('#newButton').click();
+  for (const id of ['tripField', 'paymentMethodField', 'paymentDetailField', 'notesField']) await expect(page.locator('#' + id)).toBeHidden();
+  for (const id of ['entryType', 'entryDate', 'entryDescription', 'entryCategory', 'entryAmount']) await expect(page.locator('#' + id)).toBeVisible();
+  await page.locator('#entryDate').fill(date(15));
+  await page.locator('#entryDescription').fill('Sample meal');
+  await expect(page.locator('#entryPaymentMethod')).toHaveValue('');
+  await page.locator('#entryAmount').fill('12');
+  await page.locator('#openAmountCalculator').click();
+  await expect(page.locator('#useCalculatedAmount')).toBeEnabled();
+  await expect(page.locator('#useCalculatedAmountWithNotes')).toBeDisabled();
+  await expect(page.locator('#calculatorNotesHelp')).toBeVisible();
+  await page.locator('#useCalculatedAmount').click();
+  await page.locator('#saveEntry').click();
+  const payload = await page.evaluate(() => __calls.find(call => call.method === 'addTransaction').args);
+  expect(payload).toMatchObject({ paymentMethod: '', paymentDetail: '', trip: '', notes: '' });
+  // Editing exposes the original recorded details even when optional new-entry fields are hidden.
+  await page.evaluate(() => openEntry({ ...state.data.transactions[0], trip: 'Sample project', notes: 'Sample preserved note' }));
+  await expect(page.locator('#notesField')).toBeVisible();
+  await expect(page.locator('#entryNotes')).toHaveValue('Sample preserved note');
+  await expect(page.locator('#entryTrip')).toHaveValue('Sample project');
+  await expect(page.locator('#entryPaymentDetail')).toHaveValue('Sample card');
+  await page.locator('#entryAmount').fill('25');
+  await page.locator('#saveEntry').click();
+  const edit = await page.evaluate(() => __calls.find(call => call.method === 'updateTransaction').args);
+  expect(edit).toMatchObject({ paymentMethod: 'Card', paymentDetail: 'Sample card', trip: 'Sample project', notes: 'Sample preserved note' });
+});
+
+test('pending form settings apply to the next new transaction and can be re-enabled', async ({ page }) => {
+  await openApp(page);
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="form"]').click();
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  await page.locator('#formOption_notes').uncheck();
+  await page.locator('#saveTransactionFormOptions').click();
+  await page.locator('#newButton').click();
+  await expect(page.locator('#notesField')).toBeHidden();
+  await page.evaluate(() => __pendingSave.success({ ok: true }));
+  await expect(page.locator('#entryForm')).toBeVisible();
+  await page.locator('#cancelEntry').click();
+  await page.reload();
+  await expect(page.locator('#connectionLabel')).toHaveText('Connected to Google Sheets');
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="form"]').click();
+  await expect(page.locator('#formOption_notes')).not.toBeChecked();
+  await page.locator('#formOption_notes').check();
+  await page.locator('#saveTransactionFormOptions').click();
+  await expect.poll(() => page.evaluate(() => __snapshot.transactionFormOptions.notes)).toBe(true);
+  await page.locator('#newButton').click();
+  await expect(page.locator('#notesField')).toBeVisible();
+  await page.locator('#entryAmount').fill('10');
+  await page.locator('#openAmountCalculator').click();
+  await expect(page.locator('#useCalculatedAmountWithNotes')).toBeEnabled();
+});
+
+test('investments are available through Transactions without a separate navigation page', async ({ page }) => {
+  await page.evaluate(() => {
+    state.data.transactions[0] = { ...state.data.transactions[0], type: 'investment', description: 'Sample fund', category: 'Investments' };
+    render();
+  });
+  await expect(page.locator('[data-view="investments"]')).toHaveCount(0);
+  await navigate(page, 'transactions');
+  await page.locator('[data-transaction-multi="type"]').click();
+  await page.locator('#transactionMultiAll').uncheck();
+  await page.locator('[data-multi-choice="investment"]').check();
+  await page.locator('#applyTransactionMulti').click();
+  await expect(page.locator('#filteredTransactionCount')).toHaveText('1');
+  await expect(page.locator('#filteredTransactionTotal')).toHaveText('$12.00');
+  await expect(page.locator('#content')).toContainText('Sample fund');
+  const details = page.locator('[data-details-type="investment"]');
+  if (await details.isVisible()) await details.click();
+  await page.locator('[data-edit-type="investment"]').click();
+  await expect(page.locator('#entryType')).toHaveValue('investment');
 });

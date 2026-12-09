@@ -23,8 +23,7 @@ No programming, code copying, or software installation is needed for first-time 
 | Page                   | Use it to                                                                                                |
 | ---------------------- | -------------------------------------------------------------------------------------------------------- |
 | **Overview**           | See income, spending, investments, surplus/shortfall, and recent activity.                               |
-| **Transactions**       | Find records using search, month/quarter/year/custom dates, category, payment method, and expense group. |
-| **Investments**        | Track contributions separately from expenses.                                                            |
+| **Transactions**       | Find expenses, income, and investments using search, dates, category, payment method, and expense group. |
 | **Dashboards**         | Explore expense groups, spending insights, and cash flow.                                                |
 | **Review**             | Check possible duplicates and mark each month complete.                                                  |
 | **Manage**             | Manage descriptions, categories, payment choices, and saved expense groups.                         |
@@ -39,6 +38,8 @@ In **Manage → Automatic entries**, create a monthly schedule with its first du
 Expense groups have their own status in **Review → Expense group review**. New groups start as Not started, their first saved payment makes them In progress, and you mark Completed when settled. Completed groups remain in reports and are hidden from new transaction choices until reopened.
 
 Transaction changes, Review decisions and statuses, saved choices, and monthly schedules save through one background queue. Submit a change and keep working while writes run one by one. **Background saves** shows progress and keeps unconfirmed changes for review; its details can be collapsed. Keep the app tab open until saves finish; queued details are kept only in that tab.
+
+In **Manage → Transaction form**, choose whether new transactions show payment details, expense groups, and notes. Required fields always stay visible. Hidden payment details do not use saved defaults, and hiding Notes disables adding calculator workings to notes. Editing existing transactions keeps all fields visible.
 
 On a phone, open the menu beside the logo to change pages. Tap **Details** on a transaction card for more information and available actions. Pull down from the top to refresh sheet data.
 

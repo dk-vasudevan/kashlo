@@ -726,7 +726,7 @@ test("browser uses configured year, profile, currency, dates, and investment cat
   assert.match(element("#content").innerHTML, /2027/);
   assert.equal(vm.runInContext('monthly("expense").length', browser), 1);
   assert.equal(vm.runInContext("money(123)", browser), "$123.00");
-  vm.runInContext('state.view = "investments"; openEntry()', browser);
+  vm.runInContext('state.view = "transactions"; openEntry(); $("#entryType").value="investment"; $("#entryType").onchange()', browser);
   assert.equal(element("#entryDate").min, "2027-01-01");
   assert.equal(element("#entryDate").max, "2027-12-31");
   assert.equal(element("#entryDate").value, "");
@@ -753,7 +753,6 @@ test("browser uses configured year, profile, currency, dates, and investment cat
   for (const view of [
     "overview",
     "transactions",
-    "investments",
     "trips",
     "review",
   ])
@@ -1163,7 +1162,7 @@ test("new transactions require an explicitly selected date before any cells are 
   assert.match(browserSource, /id="entryDate" type="date" required/);
 });
 
-test("Overview, Transactions, and Investments edit and delete the selected journal row with confirmation and cancel", async () => {
+test("Overview and Transactions edit and delete the selected journal row with confirmation and cancel", async () => {
   const f = fixture(),
     c = f.config.layout.journal;
   // All journals deliberately share row 2, so a row number alone cannot identify an entry.
@@ -1262,7 +1261,7 @@ test("Overview, Transactions, and Investments edit and delete the selected journ
   for (const [view, type] of [
     ["overview", "expense"],
     ["transactions", "income"],
-    ["investments", "investment"],
+    ["transactions", "investment"],
   ]) {
     vm.runInContext(
       `state.month = 0; navigate(${JSON.stringify(view)})`,
@@ -1315,7 +1314,7 @@ test("Overview, Transactions, and Investments edit and delete the selected journ
   for (const [view, type] of [
     ["overview", "expense"],
     ["transactions", "income"],
-    ["investments", "investment"],
+    ["transactions", "investment"],
   ]) {
     vm.runInContext(
       `state.month = 0; navigate(${JSON.stringify(view)})`,
@@ -1781,31 +1780,11 @@ test("payment UI manages optional accounts/apps without losing transaction field
     /id="entryPaymentMethod" required/,
   );
   assert.equal(element("#entryPaymentMethod").required, false);
-  assert.equal(element("#paymentNameControls").hidden, false);
   element("#entryDescription").value = "Unsubmitted purchase";
   element("#entryAmount").value = "234";
-  element("#newEntryPaymentType").onclick();
-  element("#entryPaymentTypeName").value = "Cheque";
-  await element("#entrySavePaymentType").onclick();
-  assert.equal(element("#entryPaymentMethod").value, "Cheque");
-  assert.equal(element("#entryPaymentDetail").required, false);
-  assert.equal(element("#entryPaymentTypeCreator").hidden, true);
+  assert.doesNotMatch(element("#modalContainer").innerHTML, /id="(?:newEntryPaymentType|newPaymentName|inlinePayment)"/);
   assert.equal(element("#entryDescription").value, "Unsubmitted purchase");
   assert.equal(element("#entryAmount").value, "234");
-  assert.ok(f.context.getData().config.paymentMethods.includes("Cheque"));
-  element("#entryPaymentMethod").value = "";
-  element("#entryPaymentMethod").onchange();
-  // Create a reusable choice without selecting a payment method first.
-  element("#newPaymentName").onclick();
-  element("#inlinePaymentType").value = "Card";
-  element("#inlinePaymentName").value = "New debit card";
-  await element("#saveInlinePayment").onclick();
-  assert.equal(element("#entryPaymentMethod").value, "Card");
-  assert.equal(element("#entryPaymentDetail").value, "New debit card");
-  assert.ok(f.context.getData().paymentOptions.Card.includes("New debit card"));
-  element("#entryPaymentMethod").value = "";
-  element("#entryPaymentMethod").onchange();
-  assert.equal(element("#entryPaymentMethod").value, "");
   for (const [method, label, name] of [
     ["Bank transfer", "Payment account / app", "Savings"],
     ["Card", "Payment account / app", "Visa"],
@@ -1867,7 +1846,6 @@ test("payment UI manages optional accounts/apps without losing transaction field
   element("#entryType").onchange();
   assert.equal(element("#paymentMethodField").hidden, true);
   assert.equal(element("#paymentDetailField").hidden, true);
-  assert.equal(element("#paymentNameControls").hidden, true);
   assert.equal(element("#entryPaymentMethod").required, false);
   assert.equal(element("#entryPaymentDetail").required, false);
   assert.match(element("#knownDescriptions").innerHTML, /Jio recharge/);
@@ -1886,9 +1864,12 @@ test("payment UI manages optional accounts/apps without losing transaction field
   element("#entryDate").value = "2026-10-14";
   element("#entryAmount").value = "135";
   element("#entryCategory").value = "Food";
-  element("#newPaymentName").onclick();
-  element("#inlinePaymentName").value = "Google Pay";
-  await element("#saveInlinePayment").onclick();
+  // New reusable names are created in Manage before selecting them in the form.
+  await f.context.managePaymentOption({ action: "add", method: "UPI", name: "Google Pay", requestId: "manage_added_test_app" });
+  await vm.runInContext("refresh()", browser);
+  element("#entryPaymentMethod").value = "UPI";
+  element("#entryPaymentMethod").onchange();
+  element("#entryPaymentDetail").value = "Google Pay";
   assert.equal(element("#entryPaymentDetail").value, "Google Pay");
   assert.equal(element("#entryAmount").value, "135");
   assert.equal(element("#entryDate").value, "2026-10-14");
@@ -1907,7 +1888,7 @@ test("payment UI manages optional accounts/apps without losing transaction field
     requestId: "investment_upi_visibility",
   });
   await vm.runInContext("refresh()", browser);
-  for (const view of ["overview", "transactions", "investments"]) {
+  for (const view of ["overview", "transactions"]) {
     vm.runInContext(
       `state.month = 9; navigate(${JSON.stringify(view)})`,
       browser,
@@ -1929,7 +1910,7 @@ test("payment UI manages optional accounts/apps without losing transaction field
     f.context.getData().paymentOptions.UPI.includes("Google Pay"),
     false,
   );
-  for (const view of ["overview", "transactions", "investments"]) {
+  for (const view of ["overview", "transactions"]) {
     vm.runInContext(
       `state.month = 9; navigate(${JSON.stringify(view)})`,
       browser,
@@ -1949,7 +1930,6 @@ test("payment UI manages optional accounts/apps without losing transaction field
   element("#entryPaymentMethod").value = "Cash";
   element("#entryPaymentMethod").onchange();
   assert.equal(element("#paymentDetailField").hidden, true);
-  assert.equal(element("#paymentNameControls").hidden, false);
   assert.equal(element("#entryPaymentDetail").required, false);
   assert.equal(element("#entryPaymentDetail").value, "");
   await element("#entryForm").onsubmit({ preventDefault() {} });
@@ -1959,7 +1939,7 @@ test("payment UI manages optional accounts/apps without losing transaction field
   vm.runInContext('state.month = 9; navigate("transactions")', browser);
   assert.match(element("#content").innerHTML, /Payment method/);
   assert.match(element("#content").innerHTML, /Cash/);
-  vm.runInContext('navigate("investments"); openEntry()', browser);
+  vm.runInContext('navigate("transactions"); openEntry()', browser);
   element("#entryType").value = "investment";
   element("#entryType").onchange();
   element("#entryDate").value = "2026-10-15";
@@ -2193,17 +2173,9 @@ test("Kashlo checkpoints and cash-flow states reflect records without changing f
   const before = vm.runInContext("JSON.stringify(state.data)", browser);
   assert.match(vm.runInContext("overview()", browser), /flow-vault positive/);
   assert.match(vm.runInContext("overview()", browser), /3 \/ 3/);
-  assert.match(
-    vm.runInContext("investmentJourney()", browser),
-    /1 month with contributions/,
-  );
-  assert.match(
-    vm.runInContext("investmentJourney()", browser),
-    /1 recorded contribution/,
-  );
   assert.equal(vm.runInContext("JSON.stringify(state.data)", browser), before);
-  assert.doesNotMatch(
-    vm.runInContext("transactions(true)", browser),
+  assert.match(
+    vm.runInContext("transactions()", browser),
     /<th>Expense group/,
   );
   vm.runInContext("state.month = 1", browser);
@@ -3905,7 +3877,6 @@ test("phone navigation opens a focus-contained drawer, closes on selection, and 
   const views = [
     "overview",
     "transactions",
-    "investments",
     "dashboards",
     "review",
     "payments",
@@ -4689,7 +4660,7 @@ test("search scans beyond the visible page and resets pagination while month/typ
   assert.match(vm.runInContext("transactions()", b), /No transactions/);
 });
 
-test("pagination clamps after fewer results and keeps investment totals independent of the visible page", async () => {
+test("pagination clamps after fewer results and keeps filtered investment totals independent of the visible page", async () => {
   const f = await paginationBrowser(),
     b = f.browser;
   vm.runInContext(
@@ -4699,13 +4670,13 @@ test("pagination clamps after fewer results and keeps investment totals independ
   assert.equal(vm.runInContext("state.transactionPage", b), 2);
   assert.match(b.reduced, /Showing 26–50 of 50/);
   vm.runInContext(
-    'state.data.transactions.forEach(t=>t.type="investment");state.view="investments";transactions(true);state.transactionPage=2;var html=transactions(true);',
+    'state.data.transactions.forEach(t=>t.type="investment");state.view="transactions";state.type=["investment"];transactions();state.transactionPage=2;var html=transactions();',
     b,
   );
   assert.equal(tableKeys(b.html).length, 25);
   const total = vm.runInContext("money(sum(rows()))", b);
-  assert.equal(b.html.split(total).length - 1, 2);
-  assert.doesNotMatch(b.html, /<th>Expense group<\/th>/);
+  assert.equal(b.html.split(total).length - 1, 1);
+  assert.match(b.html, /<th>Expense group<\/th>/);
 });
 
 test("expense group records paginate while Overview keeps its six recent entries", async () => {
@@ -5412,7 +5383,7 @@ test("transaction filters combine with search, reset pagination, retain all choi
   assert.equal(vm.runInContext("state.type", b), "all");
 });
 
-test("expanded filter controls exist only on Transactions and preserve the Investment month", async () => {
+test("expanded filter controls support investment records in Transactions", async () => {
   const f = await transactionFiltersBrowser(),
     b = f.browser;
   vm.runInContext(
@@ -5429,9 +5400,9 @@ test("expanded filter controls exist only on Transactions and preserve the Inves
     html,
     /id="transactionFilter-to" data-transaction-calendar="to"/,
   );
-  vm.runInContext('state.view="investments";state.month=3;render()', b);
-  assert.equal(f.element("#monthSelect").hidden, false);
-  assert.doesNotMatch(
+  vm.runInContext('state.view="transactions";state.month=3;state.type=["investment"];state.transactionFilters.period="month";state.transactionFilters.month=[3];render()', b);
+  assert.equal(f.element("#monthSelect").hidden, true);
+  assert.match(
     f.element("#content").innerHTML,
     /data-transaction-filter=/,
   );
@@ -6620,8 +6591,8 @@ test("transaction count and amount summarize every filtered page and sit between
   const empty=vm.runInContext('state.search="No matching record";transactions()',b);
   assert.match(empty,/<strong id="filteredTransactionCount">0<\/strong>/);
   assert.match(empty,/<strong id="filteredTransactionTotal">₹0\.00<\/strong>/);
-  const investments=vm.runInContext('state.search="";transactions(true)',b);
-  assert.doesNotMatch(investments,/id="transactionTotals"/);
+  const investments=vm.runInContext('state.search="";state.type=["investment"];transactions()',b);
+  assert.match(investments,/id="transactionTotals"/);
 });
 
 test("transaction totals respond to dates, journal/category filters, and mixed transaction amounts", async () => {
@@ -7546,4 +7517,36 @@ test('automatic entries start active groups and skip completed groups without re
   assert.match(data.automaticErrors.join(' '), /completed/);
   const receipts = f.sheets[f.config.automaticRunsSheet].getRange(2, 1, 2, 2).getValues();
   assert.equal(receipts[1][0], '');
+});
+
+test('transaction form preferences default on and persist without changing workbook data', () => {
+  const f = fixture(), api = f.context;
+  const snapshot = api.getData();
+  assert.deepEqual(JSON.parse(JSON.stringify(snapshot.transactionFormOptions)), { payments: true, groups: true, notes: true });
+  const before = JSON.stringify(Object.fromEntries(Object.entries(f.sheets).map(([name, sheet]) => [name, sheet.cells])));
+  const input = { requestId: 'form_options_save', workspaceRevision: snapshot.workspaceRevision, options: { payments: false, groups: false, notes: false } };
+  assert.equal(api.saveTransactionFormOptions(input).ok, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(api.getData().transactionFormOptions)), input.options);
+  assert.equal(JSON.stringify(Object.fromEntries(Object.entries(f.sheets).map(([name, sheet]) => [name, sheet.cells]))), before);
+  // Replaying an already saved command cannot overwrite a later choice.
+  api.saveTransactionFormOptions({ ...input, requestId: 'form_options_later', options: { payments: true, groups: false, notes: true } });
+  api.saveTransactionFormOptions(input);
+  assert.equal(api.getData().transactionFormOptions.payments, true);
+  prepareProfileWorkbook(f);
+  const profile = profileInput(f);
+  api.saveWorkspaceSettings(profile);
+  assert.equal(api.getData().transactionFormOptions.groups, false);
+});
+
+test('transaction form preferences reject malformed, stale and unauthorized updates', () => {
+  const f = fixture(), api = f.context, revision = api.getData().workspaceRevision;
+  const input = { requestId: 'form_options_validation', workspaceRevision: revision, options: { payments: true, groups: true, notes: true } };
+  for (const options of [{}, { ...input.options, notes: 'false' }, { ...input.options, amount: false }, null]) {
+    assert.throws(() => api.saveTransactionFormOptions({ ...input, options }), /valid setting/);
+    assert.equal(f.properties['request:' + input.requestId], undefined);
+  }
+  assert.throws(() => api.saveTransactionFormOptions({ ...input, workspaceRevision: -1 }), /Workspace settings changed/);
+  f.setActiveEmail('another.owner@example.test');
+  assert.throws(() => api.saveTransactionFormOptions(input), /private to the owner/);
+  assert.equal(f.getLockCount(), 0);
 });

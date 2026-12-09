@@ -80,6 +80,8 @@ You are ready to use Kashlo. Open your bookmarked app for daily use; you do not 
 
 ## Use Kashlo
 
+To view investment contributions, open **Transactions → Transaction type**, select **Investment**, and apply the selection. All transaction filters, totals, edit, and delete actions remain available.
+
 ### Find and filter transactions
 
 Open **Transactions**. Search can find descriptions, categories, expense groups, payment methods such as UPI or Bank transfer, available bank/card/app names, dates, amounts, and notes. Amount searches accept plain numbers or formatted amounts, such as `1000`, `1000.00`, or `1,000.00`.
@@ -125,7 +127,7 @@ For expenses and investments, payment tracking is optional. Leave **Not recorded
 - **Cash:** no extra name is needed.
 - **Custom methods:** add a method such as Wallet or Cheque. A payment account / app is optional for custom methods.
 
-Use **+ Add payment method** or **+ Add account / app** in the transaction form, or open **Manage → Payment methods**. Names are enough; do not enter card numbers, CVVs, passwords, or account credentials.
+To add a payment method or account / app, open **Manage → Payment methods**. Select saved choices when adding a transaction. Names are enough; do not enter card numbers, CVVs, passwords, or account credentials.
 
 Removing a payment account / app deletes it from the reusable list and clears its name from matching transactions in your sheet. The payment method stays. Removing an entire payment method clears both the method and its account/app details from matching transactions. The transactions, amounts, and all other details stay unchanged.
 
@@ -254,3 +256,12 @@ Open **Review → Expense group review** to change a group's status: **Not start
 Completed groups stay in reports and keep their existing transaction tags. They are hidden from new transaction and bulk group choices. You can still edit a transaction already in a completed group. Change the group back to In progress in Review to add more payments. Removing transactions does not reset its status. Existing groups with transactions begin as In progress; empty groups begin as Not started.
 
 Automatic schedules cannot add new transactions to completed groups. Reopen the group, change the schedule's group, or pause the schedule in Manage if it reports this warning.
+
+
+## Choose fields for new transactions
+
+Open **Manage → Transaction form**. Turn **Payment details**, **Expense groups**, or **Notes** on or off, then click **Save options**. All are on initially. Date, journal, description, amount, and category always remain required.
+
+Turning off Payment details hides both the method and account / app, and stops saved payment defaults from filling new transactions. Turning off Expense groups also prevents a dashboard group from being preselected. With Notes off, the calculator still fills the amount, but **Use amount + calculation in notes** is disabled. Turn Notes back on to use it.
+
+These preferences are saved for your private app installation. Existing records, automatic schedules, and bulk editing stay unchanged. Editing an existing transaction or reviewing a rejected save shows all fields so its recorded details can be corrected without losing anything.
