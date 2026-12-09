@@ -80,6 +80,8 @@ You are ready to use Kashlo. Open your bookmarked app for daily use; you do not 
 
 ## Use Kashlo
 
+To view investment contributions, open **Transactions → Transaction type**, select **Investment**, and apply the selection. All transaction filters, totals, edit, and delete actions remain available.
+
 ### Find and filter transactions
 
 Open **Transactions**. Search can find descriptions, categories, expense groups, payment methods such as UPI or Bank transfer, available bank/card/app names, dates, amounts, and notes. Amount searches accept plain numbers or formatted amounts, such as `1000`, `1000.00`, or `1,000.00`.

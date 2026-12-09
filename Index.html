@@ -450,9 +450,6 @@
       .overview-metrics {
         grid-template-columns: repeat(3, minmax(0, 1fr));
       }
-      .investment-metrics {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
       .card {
         background: var(--paper);
         border: 1px solid var(--line);
@@ -741,20 +738,6 @@
         color: #8c9791;
         font-size: 9px;
         line-height: 1.5;
-      }
-      .investment-badges {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-bottom: 18px;
-      }
-      .investment-badges span {
-        background: #b5a0d411;
-        border: 1px solid #8973a844;
-        color: #d7c7ef;
-        font-size: 9px;
-        border-radius: 6px;
-        padding: 6px 8px;
       }
       .grid {
         display: grid;
@@ -2359,11 +2342,6 @@
                 <path d="m16 4 4 3-4 3M8 14l-4 3 4 3" /></svg
               >Transactions
             </button>
-            <button data-view="investments">
-              <svg viewBox="0 0 24 24">
-                <path d="M4 20V10m6 10V6m6 14V3m5 17H2" /></svg
-              >Investments
-            </button>
             <button data-view="dashboards">
               <svg viewBox="0 0 24 24">
                 <path d="M3 7V5h7l2 2h9v13H3Z" /></svg
@@ -3526,24 +3504,6 @@
           "</div></section></div>"
         );
       }
-      function investmentJourney() {
-        const contributions = rows().filter((t) => t.type === "investment");
-        const months = new Set(
-          contributions.filter((t) => t.date).map((t) => t.date.slice(0, 7)),
-        ).size;
-        return (
-          '<div class="investment-badges"><span>' +
-          (loaded() ? months : "—") +
-          (months === 1 && loaded()
-            ? " month with contributions</span><span>"
-            : " months with contributions</span><span>") +
-          (loaded() ? contributions.length : "—") +
-          (contributions.length === 1 && loaded()
-            ? " recorded contribution"
-            : " recorded contributions") +
-          '</span></div>'
-        );
-      }
       let celebrationVersion = 0;
       function celebrateInvestment(amount) {
         const version = ++celebrationVersion;
@@ -3966,16 +3926,15 @@
           '<button type="button" class="button outline" id="clearTransactionFilters">Clear filters</button></div>'
         );
       }
-      // Expanded filters apply only to Transactions; Investments retains its monthly journal.
-      function transactions(investments = false) {
+      // One journal view covers expenses, income, and investment contributions.
+      function transactions() {
         const f = state.transactionFilters,
           search = state.search.trim().toLowerCase();
-        const [from, to] = investments ? ["", ""] : transactionDateRange();
-        const months = investments ? null : transactionDateMonths();
+        const [from, to] = transactionDateRange();
+        const months = transactionDateMonths();
         const types = transactionTypes(), categories = transactionFilterValues(f.category),
           methods = transactionFilterValues(f.method), groups = transactionFilterValues(f.group);
         const invalid =
-          !investments &&
           f.period === "custom" &&
           (!from ||
             !to ||
@@ -3984,16 +3943,6 @@
             to > settings()?.year + "-12-31");
         const filtered = rows()
           .filter((t) => {
-            if (investments)
-              return (
-                t.type === "investment" &&
-                t.date.startsWith(monthPrefix()) &&
-                (!search ||
-                  [t.description, t.category, t.trip]
-                    .join(" ")
-                    .toLowerCase()
-                    .includes(search))
-              );
             return (
               !invalid &&
               (!types.length || types.includes(t.type)) &&
@@ -4025,15 +3974,13 @@
           .sort((a, b) => b.date.localeCompare(a.date) || b.row - a.row);
         const filter =
           '<div class="filters"><input id="search" aria-label="Search transactions" placeholder="' +
-          (investments
-            ? "Search description or category…"
-            : "Search amount, description, category, payment…") +
+          "Search amount, description, category, payment…" +
           '" value="' +
           esc(state.search) +
           '">' +
-          (investments ? "" : transactionMultiControl("type")) +
+          transactionMultiControl("type") +
           "</div>" +
-          (investments ? "" : transactionFilterControls()) +
+          transactionFilterControls() +
           (invalid
             ? '<p class="notice' +
               (from && to ? " warning" : "") +
@@ -4045,28 +3992,8 @@
                   ". The end date must be on or after the start date.") +
               "</p>"
             : "");
-        // Investment monthly contributions use the filtered list; annual contributions use all investment entries.
-        const head = investments
-          ? investmentJourney() +
-            '<div class="cards investment-metrics">' +
-            metric(
-              "Monthly contributions",
-              sum(filtered),
-              "Money allocated to investments",
-              "",
-              "⌁",
-            ) +
-            metric(
-              "Annual contributions",
-              sum(rows().filter((t) => t.type === "investment")),
-              "Not portfolio value or investment returns",
-              "",
-              "↗",
-            ) +
-            '</div><div class="notice">These figures track contributions. They do not calculate current portfolio value, profit, or return.</div>'
-          : "";
         // Calculate before pagination so changing pages never changes these totals.
-        const summary = investments ? "" :
+        const summary =
           '<section class="card transaction-summary" id="transactionTotals" aria-label="Filtered transaction totals">' +
           '<div><span>Total transactions</span><strong id="filteredTransactionCount">' +
           (loaded() ? filtered.length.toLocaleString(settings().locale) : "—") + '</strong></div>' +
@@ -4074,15 +4001,14 @@
           (loaded() ? money(sum(filtered)) : "—") + '</strong></div>' +
           '<p>All matching transactions across every page. Amounts are added together.</p></section>';
         return (
-          head +
           filter +
           summary +
           '<div class="card"><div class="cardhead"><h2>' +
-          (investments ? "Investment journal" : "Transaction journal") +
+          "Transaction journal" +
           '</h2><span class="pill">' +
           filtered.length +
           " entries</span></div>" +
-          paginatedTransactions(filtered, true, !investments, !investments) +
+          paginatedTransactions(filtered, true, true, true) +
           "</div>"
         );
       }
@@ -5352,13 +5278,11 @@
             ? overview()
             : state.view === "transactions"
               ? transactions()
-              : state.view === "investments"
-                ? transactions(true)
-                : ["dashboards", "trips"].includes(state.view)
-                  ? dashboards()
-                  : state.view === "payments"
-                    ? manage()
-                    : review(flagged);
+              : ["dashboards", "trips"].includes(state.view)
+                ? dashboards()
+                : state.view === "payments"
+                  ? manage()
+                  : review(flagged);
       }
       // Reconcile keyed transaction rows and changed descendants without replacing
       // unchanged controls, table viewports, or the content container.
@@ -5475,7 +5399,7 @@
       function render(incremental = false) {
         if (
           incremental &&
-          ["overview", "transactions", "investments"].includes(state.view) &&
+          ["overview", "transactions"].includes(state.view) &&
           patchView(viewContent([]))
         ) {
           $("#reviewBadge").textContent = rows().filter(
@@ -5505,7 +5429,6 @@
           payments: "Manage",
           overview: "Overview",
           transactions: "Transactions",
-          investments: "Investments",
           dashboards: "Dashboards",
           trips: "Dashboards",
           review: "Review",
@@ -6120,7 +6043,7 @@
           '<form id="entryForm"><div class="notice warning" id="journalChangeNotice" hidden></div><div class="formgrid"><div class="field"><label for="entryType">Journal</label><select id="entryType">' +
           selectOptions(
             transaction ? (transaction.type === "income" ? ["income"] : ["expense", "investment"]) : ["expense", "income", "investment"],
-            transaction?.type || (state.view === "investments" ? "investment" : "expense"),
+            transaction?.type || "expense",
           ) +
           '</select></div><div class="field"><label for="entryDate">Date</label><input id="entryDate" type="date" required></div><div class="field full"><label for="entryDescription">Description</label><input id="entryDescription" autofocus placeholder="For example, groceries or salary" list="knownDescriptions" autocomplete="off" required><datalist id="knownDescriptions"></datalist><small>Known descriptions select the journal and category for new entries.</small></div><div class="field"><label for="entryAmount">Amount</label><div class="amount-input" id="amountInput"><input id="entryAmount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="0.00" required aria-controls="amountSuggestions" aria-expanded="false"><div id="amountSuggestions" class="amount-suggestions" role="group" aria-label="Suggested amounts" hidden></div></div><button type="button" class="textlink" id="openAmountCalculator" aria-expanded="false" aria-controls="amountCalculator" style="margin-top:10px">Calculator</button></div><div class="field"><label for="entryCategory">Category</label><select id="entryCategory" required></select></div>' + amountCalculatorMarkup() + '<div class="field full" id="tripField"><label for="entryTrip">Expense group (optional)</label><select id="entryTrip"></select><small>Add or remove groups in Manage → Expense groups.</small></div><div class="field" id="paymentMethodField"><label for="entryPaymentMethod">Payment method (optional)</label><select id="entryPaymentMethod"></select><button type="button" class="textlink" id="newEntryPaymentType" aria-expanded="false" aria-controls="entryPaymentTypeCreator" style="margin-top:10px">+ Add payment method</button></div><div class="field full" id="entryPaymentTypeCreator" hidden>' +
           paymentTypeFields("entry") +

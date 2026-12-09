@@ -23,8 +23,7 @@ No programming, code copying, or software installation is needed for first-time 
 | Page                   | Use it to                                                                                                |
 | ---------------------- | -------------------------------------------------------------------------------------------------------- |
 | **Overview**           | See income, spending, investments, surplus/shortfall, and recent activity.                               |
-| **Transactions**       | Find records using search, month/quarter/year/custom dates, category, payment method, and expense group. |
-| **Investments**        | Track contributions separately from expenses.                                                            |
+| **Transactions**       | Find expenses, income, and investments using search, dates, category, payment method, and expense group. |
 | **Dashboards**         | Explore expense groups, spending insights, and cash flow.                                                |
 | **Review**             | Check possible duplicates and mark each month complete.                                                  |
 | **Manage**             | Manage descriptions, categories, payment choices, and saved expense groups.                         |

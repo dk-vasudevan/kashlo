@@ -726,7 +726,7 @@ test("browser uses configured year, profile, currency, dates, and investment cat
   assert.match(element("#content").innerHTML, /2027/);
   assert.equal(vm.runInContext('monthly("expense").length', browser), 1);
   assert.equal(vm.runInContext("money(123)", browser), "$123.00");
-  vm.runInContext('state.view = "investments"; openEntry()', browser);
+  vm.runInContext('state.view = "transactions"; openEntry(); $("#entryType").value="investment"; $("#entryType").onchange()', browser);
   assert.equal(element("#entryDate").min, "2027-01-01");
   assert.equal(element("#entryDate").max, "2027-12-31");
   assert.equal(element("#entryDate").value, "");
@@ -753,7 +753,6 @@ test("browser uses configured year, profile, currency, dates, and investment cat
   for (const view of [
     "overview",
     "transactions",
-    "investments",
     "trips",
     "review",
   ])
@@ -1163,7 +1162,7 @@ test("new transactions require an explicitly selected date before any cells are 
   assert.match(browserSource, /id="entryDate" type="date" required/);
 });
 
-test("Overview, Transactions, and Investments edit and delete the selected journal row with confirmation and cancel", async () => {
+test("Overview and Transactions edit and delete the selected journal row with confirmation and cancel", async () => {
   const f = fixture(),
     c = f.config.layout.journal;
   // All journals deliberately share row 2, so a row number alone cannot identify an entry.
@@ -1262,7 +1261,7 @@ test("Overview, Transactions, and Investments edit and delete the selected journ
   for (const [view, type] of [
     ["overview", "expense"],
     ["transactions", "income"],
-    ["investments", "investment"],
+    ["transactions", "investment"],
   ]) {
     vm.runInContext(
       `state.month = 0; navigate(${JSON.stringify(view)})`,
@@ -1315,7 +1314,7 @@ test("Overview, Transactions, and Investments edit and delete the selected journ
   for (const [view, type] of [
     ["overview", "expense"],
     ["transactions", "income"],
-    ["investments", "investment"],
+    ["transactions", "investment"],
   ]) {
     vm.runInContext(
       `state.month = 0; navigate(${JSON.stringify(view)})`,
@@ -1907,7 +1906,7 @@ test("payment UI manages optional accounts/apps without losing transaction field
     requestId: "investment_upi_visibility",
   });
   await vm.runInContext("refresh()", browser);
-  for (const view of ["overview", "transactions", "investments"]) {
+  for (const view of ["overview", "transactions"]) {
     vm.runInContext(
       `state.month = 9; navigate(${JSON.stringify(view)})`,
       browser,
@@ -1929,7 +1928,7 @@ test("payment UI manages optional accounts/apps without losing transaction field
     f.context.getData().paymentOptions.UPI.includes("Google Pay"),
     false,
   );
-  for (const view of ["overview", "transactions", "investments"]) {
+  for (const view of ["overview", "transactions"]) {
     vm.runInContext(
       `state.month = 9; navigate(${JSON.stringify(view)})`,
       browser,
@@ -1959,7 +1958,7 @@ test("payment UI manages optional accounts/apps without losing transaction field
   vm.runInContext('state.month = 9; navigate("transactions")', browser);
   assert.match(element("#content").innerHTML, /Payment method/);
   assert.match(element("#content").innerHTML, /Cash/);
-  vm.runInContext('navigate("investments"); openEntry()', browser);
+  vm.runInContext('navigate("transactions"); openEntry()', browser);
   element("#entryType").value = "investment";
   element("#entryType").onchange();
   element("#entryDate").value = "2026-10-15";
@@ -2193,17 +2192,9 @@ test("Kashlo checkpoints and cash-flow states reflect records without changing f
   const before = vm.runInContext("JSON.stringify(state.data)", browser);
   assert.match(vm.runInContext("overview()", browser), /flow-vault positive/);
   assert.match(vm.runInContext("overview()", browser), /3 \/ 3/);
-  assert.match(
-    vm.runInContext("investmentJourney()", browser),
-    /1 month with contributions/,
-  );
-  assert.match(
-    vm.runInContext("investmentJourney()", browser),
-    /1 recorded contribution/,
-  );
   assert.equal(vm.runInContext("JSON.stringify(state.data)", browser), before);
-  assert.doesNotMatch(
-    vm.runInContext("transactions(true)", browser),
+  assert.match(
+    vm.runInContext("transactions()", browser),
     /<th>Expense group/,
   );
   vm.runInContext("state.month = 1", browser);
@@ -3905,7 +3896,6 @@ test("phone navigation opens a focus-contained drawer, closes on selection, and 
   const views = [
     "overview",
     "transactions",
-    "investments",
     "dashboards",
     "review",
     "payments",
@@ -4689,7 +4679,7 @@ test("search scans beyond the visible page and resets pagination while month/typ
   assert.match(vm.runInContext("transactions()", b), /No transactions/);
 });
 
-test("pagination clamps after fewer results and keeps investment totals independent of the visible page", async () => {
+test("pagination clamps after fewer results and keeps filtered investment totals independent of the visible page", async () => {
   const f = await paginationBrowser(),
     b = f.browser;
   vm.runInContext(
@@ -4699,13 +4689,13 @@ test("pagination clamps after fewer results and keeps investment totals independ
   assert.equal(vm.runInContext("state.transactionPage", b), 2);
   assert.match(b.reduced, /Showing 26–50 of 50/);
   vm.runInContext(
-    'state.data.transactions.forEach(t=>t.type="investment");state.view="investments";transactions(true);state.transactionPage=2;var html=transactions(true);',
+    'state.data.transactions.forEach(t=>t.type="investment");state.view="transactions";state.type=["investment"];transactions();state.transactionPage=2;var html=transactions();',
     b,
   );
   assert.equal(tableKeys(b.html).length, 25);
   const total = vm.runInContext("money(sum(rows()))", b);
-  assert.equal(b.html.split(total).length - 1, 2);
-  assert.doesNotMatch(b.html, /<th>Expense group<\/th>/);
+  assert.equal(b.html.split(total).length - 1, 1);
+  assert.match(b.html, /<th>Expense group<\/th>/);
 });
 
 test("expense group records paginate while Overview keeps its six recent entries", async () => {
@@ -5412,7 +5402,7 @@ test("transaction filters combine with search, reset pagination, retain all choi
   assert.equal(vm.runInContext("state.type", b), "all");
 });
 
-test("expanded filter controls exist only on Transactions and preserve the Investment month", async () => {
+test("expanded filter controls support investment records in Transactions", async () => {
   const f = await transactionFiltersBrowser(),
     b = f.browser;
   vm.runInContext(
@@ -5429,9 +5419,9 @@ test("expanded filter controls exist only on Transactions and preserve the Inves
     html,
     /id="transactionFilter-to" data-transaction-calendar="to"/,
   );
-  vm.runInContext('state.view="investments";state.month=3;render()', b);
-  assert.equal(f.element("#monthSelect").hidden, false);
-  assert.doesNotMatch(
+  vm.runInContext('state.view="transactions";state.month=3;state.type=["investment"];state.transactionFilters.period="month";state.transactionFilters.month=[3];render()', b);
+  assert.equal(f.element("#monthSelect").hidden, true);
+  assert.match(
     f.element("#content").innerHTML,
     /data-transaction-filter=/,
   );
@@ -6620,8 +6610,8 @@ test("transaction count and amount summarize every filtered page and sit between
   const empty=vm.runInContext('state.search="No matching record";transactions()',b);
   assert.match(empty,/<strong id="filteredTransactionCount">0<\/strong>/);
   assert.match(empty,/<strong id="filteredTransactionTotal">₹0\.00<\/strong>/);
-  const investments=vm.runInContext('state.search="";transactions(true)',b);
-  assert.doesNotMatch(investments,/id="transactionTotals"/);
+  const investments=vm.runInContext('state.search="";state.type=["investment"];transactions()',b);
+  assert.match(investments,/id="transactionTotals"/);
 });
 
 test("transaction totals respond to dates, journal/category filters, and mixed transaction amounts", async () => {

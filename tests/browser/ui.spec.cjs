@@ -1102,3 +1102,23 @@ test('pending form settings apply to the next new transaction and can be re-enab
   await page.locator('#openAmountCalculator').click();
   await expect(page.locator('#useCalculatedAmountWithNotes')).toBeEnabled();
 });
+
+test('investments are available through Transactions without a separate navigation page', async ({ page }) => {
+  await page.evaluate(() => {
+    state.data.transactions[0] = { ...state.data.transactions[0], type: 'investment', description: 'Sample fund', category: 'Investments' };
+    render();
+  });
+  await expect(page.locator('[data-view="investments"]')).toHaveCount(0);
+  await navigate(page, 'transactions');
+  await page.locator('[data-transaction-multi="type"]').click();
+  await page.locator('#transactionMultiAll').uncheck();
+  await page.locator('[data-multi-choice="investment"]').check();
+  await page.locator('#applyTransactionMulti').click();
+  await expect(page.locator('#filteredTransactionCount')).toHaveText('1');
+  await expect(page.locator('#filteredTransactionTotal')).toHaveText('$12.00');
+  await expect(page.locator('#content')).toContainText('Sample fund');
+  const details = page.locator('[data-details-type="investment"]');
+  if (await details.isVisible()) await details.click();
+  await page.locator('[data-edit-type="investment"]').click();
+  await expect(page.locator('#entryType')).toHaveValue('investment');
+});
