@@ -49,6 +49,7 @@ async function openApp(page) {
             if (method === 'saveAutomaticEntry' && args.action === 'save') {
               window.__snapshot.automaticEntries = [{ ...args, id: args.id || 'sample-created-schedule', active: true }];
             }
+            if (method === 'setMonthStatus') window.__snapshot.monthStatus[args.month - 1] = args.status;
             if (method === 'setGroupStatus') {
               window.__snapshot.groupStatuses = window.__snapshot.groupStatuses.filter(record => record.name !== args.name);
               window.__snapshot.groupStatuses.push({ name: args.name, status: args.status });
@@ -166,7 +167,7 @@ test('positive amounts are required and accessible errors clear after correction
   await expect(page.locator('dialog:modal')).toHaveCount(1);
 });
 
-test('editing still blocks dismissal until the pending request finishes', async ({ page }) => {
+test('an edit saves in the background without blocking the next draft or closing it later', async ({ page }) => {
   await navigate(page, 'transactions');
   const details = page.locator('[data-details-row="29"]');
   if (await details.isVisible()) await details.click();
@@ -174,16 +175,12 @@ test('editing still blocks dismissal until the pending request finishes', async 
   await page.locator('#entryAmount').fill('10');
   await page.evaluate(() => { __saveMode = 'pending'; });
   await page.locator('#saveEntry').click();
-  await expect(page.locator('#dialogBusy')).toBeVisible();
-  await expect(page.locator('dialog')).toHaveAttribute('closedby', 'none');
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape');
-  await page.locator('#cancelEntry').click();
-  await expect(page.locator('dialog:modal')).toHaveCount(1);
-  await page.evaluate(() => __pendingSave.failure({ message: 'Sample retryable failure' }));
-  await expect(page.locator('#dialogBusy')).toBeHidden();
-  await page.keyboard.press('Escape');
   await expect(page.locator('dialog:modal')).toHaveCount(0);
+  await fillEntry(page, 'Sample next draft', 15);
+  await page.evaluate(() => __pendingSave.success({ ok: true }));
+  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
+  await expect(page.locator('#entryDescription')).toHaveValue('Sample next draft');
+  await expect(page.locator('#entryAmount')).toHaveValue('15');
 });
 
 test('custom calendar commits only on checkmark and retains its native dialog', async ({ page }) => {
@@ -493,7 +490,7 @@ test('double submission is ignored and workspace settings wait for pending entri
     bindProfile();
     form.dispatchEvent(new Event('submit', { cancelable: true }));
   });
-  await expect(page.locator('#profileError')).toContainText('Finish or review pending transaction saves');
+  await expect(page.locator('#profileError')).toContainText('Finish or review pending saves');
   expect(await page.evaluate(() => __calls.some(c => c.method === 'saveWorkspaceSettings'))).toBe(false);
   await page.evaluate(() => __pendingSave.success({ ok: true }));
 });
@@ -590,9 +587,7 @@ test('monthly schedules have an editable form and automatic Review entries offer
   await page.locator('#automaticDetail').selectOption('Sample card');
   await page.evaluate(() => { __saveMode = 'pending'; });
   await page.locator('#automaticSave').click();
-  await expect(page.locator('#dialogBusy')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.locator('dialog:modal')).toHaveCount(1);
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
   await page.evaluate(() => { __saveMode = 'success'; __pendingSave.success({ ok: true }); });
   await expect(page.locator('dialog:modal')).toHaveCount(0);
   await expect(page.getByText('Sample meal · $19.00', { exact: true })).toBeVisible();
@@ -728,27 +723,24 @@ test('Description popup saves each journal with defaults and supports creating a
   await expect(page.getByRole('button', { name: 'Edit Sample standalone category', exact: true })).toBeVisible();
 });
 
-test('Description popup keeps failed input and prevents closing during a save', async ({ page }) => {
+test('Description creation queues immutable input and leaves the next form usable after failure', async ({ page }) => {
   await navigate(page, 'payments');
   await page.locator('#addDescription').click();
   await page.locator('#lookupName').fill('Sample pending description');
   await page.locator('#lookupCategory').selectOption('Food');
   await page.evaluate(() => { __saveMode = 'pending'; });
   await page.locator('#saveLookup').click();
-  await page.locator('#cancelLookup').click();
-  await page.keyboard.press('Escape');
-  await expect(page.locator('dialog:modal')).toHaveCount(1);
-  await expect(page.locator('#saveLookup')).toBeDisabled();
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
+  await page.locator('#addDescription').click();
+  await page.locator('#lookupName').fill('Sample next description');
   await page.evaluate(() => __pendingSave.failure({ message: 'Sample save failure' }));
-  await expect(page.locator('#lookupError')).toContainText('Sample save failure');
-  await expect(page.locator('#lookupName')).toHaveValue('Sample pending description');
-  await expect(page.locator('#descriptionJournal')).toBeEnabled();
-  await expect(page.locator('#saveLookup')).toBeEnabled();
+  await expect(page.locator('#saveQueueContainer')).toContainText('1 need attention');
+  await expect(page.locator('#lookupName')).toHaveValue('Sample next description');
   await page.locator('#cancelLookup').click();
-  await page.locator('#lookupSearch').click();
-  await expect(page.locator('#lookupSearch')).toBeFocused();
+  await page.getByRole('button', { name: 'Review save', exact: true }).click();
+  await expect(page.locator('dialog:modal')).toContainText('Sample save failure');
+  await expect(page.locator('dialog:modal')).toContainText('Sample pending description');
 });
-
 
 test('Manage categories, groups, and payment choices open creation only from Add buttons', async ({ page }) => {
   await navigate(page, 'payments');
@@ -804,31 +796,28 @@ test('Manage creation popups add categories, expense groups, methods, and accoun
   await page.locator('#cancelPaymentAccount').click();
 });
 
-test('Manage creation popups guard pending saves and preserve input after a failure', async ({ page }) => {
+test('Manage creation queues each kind without blocking navigation or the next form', async ({ page }) => {
   await navigate(page, 'payments');
-  for (const [section, trigger, input, save, cancel, error] of [
-    ['categories', '#addCategory', '#lookupName', '#saveLookup', '#cancelLookup', '#lookupError'],
-    ['groups', '#addExpenseGroup', '#groupName', '#saveGroup', '#cancelGroup', '#groupError'],
-    ['payments', '#addManagePaymentMethod', '#managePaymentTypeName', '#manageSavePaymentType', '#cancelPaymentMethod', '#managePaymentTypeError'],
-    ['payments', '#addManagePaymentAccount', '#paymentOptionName', '#addPaymentOption', '#cancelPaymentAccount', '#paymentOptionError'],
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  for (const [section, trigger, input, save] of [
+    ['categories', '#addCategory', '#lookupName', '#saveLookup'],
+    ['groups', '#addExpenseGroup', '#groupName', '#saveGroup'],
+    ['payments', '#addManagePaymentMethod', '#managePaymentTypeName', '#manageSavePaymentType'],
+    ['payments', '#addManagePaymentAccount', '#paymentOptionName', '#addPaymentOption'],
   ]) {
     await page.locator('[data-manage="' + section + '"]').click();
     await page.locator(trigger).click();
-    await page.locator(input).fill('Sample pending name');
-    await page.evaluate(() => { __saveMode = 'pending'; });
+    await page.locator(input).fill('Sample pending ' + section);
     await page.locator(save).click();
-    await page.locator(cancel).click();
-    await page.keyboard.press('Escape');
-    await expect(page.locator('dialog:modal')).toHaveCount(1);
-    await expect(page.locator(save)).toBeDisabled();
-    await page.evaluate(() => __pendingSave.failure({ message: 'Sample save failure' }));
-    await expect(page.locator(error)).toContainText('Sample save failure');
-    await expect(page.locator(input)).toHaveValue('Sample pending name');
-    await expect(page.locator(save)).toBeEnabled();
-    await page.locator(cancel).click();
+    await expect(page.locator('dialog:modal')).toHaveCount(0);
   }
+  expect(await page.evaluate(() => __calls.filter(call => ['addLookupOption','createExpenseGroup','addPaymentType','managePaymentOption'].includes(call.method)).length)).toBe(1);
+  for (let i = 0; i < 4; i++) {
+    await expect.poll(() => page.evaluate(() => __calls.filter(call => ['addLookupOption','createExpenseGroup','addPaymentType','managePaymentOption'].includes(call.method)).length)).toBe(i + 1);
+    await page.evaluate(() => __pendingSave.success({ ok: true }));
+  }
+  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
 });
-
 
 test('Review edits group status and new-entry choices exclude completed groups while historical edits keep tags', async ({ page }) => {
   await page.evaluate(() => {
@@ -881,7 +870,7 @@ test('group review preserves the previous status on failure and updates status a
   const status = page.getByLabel('Status for expense group Sample project', { exact: true });
   await page.evaluate(() => { __saveMode = 'pending'; });
   await status.selectOption('Completed');
-  await expect(status).toBeDisabled();
+  await expect(status).toBeEnabled();
   await page.evaluate(() => __pendingSave.failure({ message: 'Sample status failure' }));
   await expect(status).toHaveValue('Not started');
   await expect(status).toBeEnabled();
@@ -890,4 +879,135 @@ test('group review preserves the previous status on failure and updates status a
   await page.locator('#saveEntry').click();
   await expect(page.locator('#saveQueueContainer')).toContainText('Saved');
   await expect(status).toHaveValue('In progress');
+});
+
+
+test('group and month status changes share an ordered queue while the next draft stays usable', async ({ page }) => {
+  await page.evaluate(() => {
+    __snapshot.trips.push('Sample second project');
+    __snapshot.groupStatuses.push({ name: 'Sample second project', status: 'Not started' });
+    state.data = structuredClone(__snapshot);
+    __saveMode = 'pending';
+  });
+  await navigate(page, 'review');
+  const first = page.getByLabel('Status for expense group Sample project', { exact: true });
+  const second = page.getByLabel('Status for expense group Sample second project', { exact: true });
+  await first.selectOption('Completed');
+  await second.selectOption('Completed');
+  await page.getByLabel('Record status for January', { exact: true }).selectOption('In progress');
+  await first.selectOption('In progress');
+  await expect(first).toBeEnabled(); await expect(second).toBeEnabled();
+  expect(await page.evaluate(() => state.saveBusy)).toBe(false);
+  expect(await page.evaluate(() => __calls.filter(call => ['setGroupStatus', 'setMonthStatus'].includes(call.method)).length)).toBe(1);
+  await fillEntry(page, 'Sample draft during status saves', 42);
+  for (let i = 0; i < 4; i++) {
+    await expect.poll(() => page.evaluate(() => __calls.filter(call => ['setGroupStatus', 'setMonthStatus'].includes(call.method)).length)).toBe(i + 1);
+    await page.evaluate(() => __pendingSave.success({ ok: true }));
+    await expect(page.locator('#entryDescription')).toHaveValue('Sample draft during status saves');
+  }
+  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
+  await expect(page.locator('#entryAmount')).toHaveValue('42');
+  const calls = await page.evaluate(() => __calls.filter(call => ['setGroupStatus', 'setMonthStatus'].includes(call.method)));
+  expect(calls.map(call => call.method)).toEqual(['setGroupStatus', 'setGroupStatus', 'setMonthStatus', 'setGroupStatus']);
+  expect(calls[3].args.previousStatus).toBe('Completed');
+  await page.locator('#cancelEntry').click();
+  await expect(first).toHaveValue('In progress');
+  await expect(second).toHaveValue('Completed');
+});
+
+test('mixed edit, confirmed deletion, and new transaction writes run one at a time', async ({ page }) => {
+  await page.evaluate(() => { __saveMode = 'pending'; openEntry(state.data.transactions[0]); });
+  await page.locator('#entryAmount').fill('51');
+  await page.locator('#saveEntry').click();
+  await page.evaluate(() => openDelete(state.data.transactions[1]));
+  expect(await page.evaluate(() => __calls.some(call => call.method === 'deleteTransaction'))).toBe(false);
+  await page.locator('#confirmDelete').click();
+  await fillEntry(page, 'Sample new queued purchase', 72);
+  await page.locator('#saveEntry').click();
+  const methods = ['updateTransaction', 'deleteTransaction', 'addTransaction'];
+  expect(await page.evaluate(methods => __calls.filter(call => methods.includes(call.method)).length, methods)).toBe(1);
+  for (let i = 0; i < 3; i++) {
+    await expect.poll(() => page.evaluate(methods => __calls.filter(call => methods.includes(call.method)).length, methods)).toBe(i + 1);
+    await page.evaluate(() => __pendingSave.success({ ok: true }));
+  }
+  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
+  const calls = await page.evaluate(methods => __calls.filter(call => methods.includes(call.method)), methods);
+  expect(calls.map(call => call.method)).toEqual(methods);
+  expect(calls[0].args.amount).toBe('51');
+  expect(calls[1].args).toMatchObject({ row: 3, confirmed: true, fingerprint: 'fictional-1' });
+  expect(calls[2].args.amount).toBe('72');
+});
+
+test('queued bulk payloads are immutable and unconfirmed writes never replay automatically', async ({ page }) => {
+  await page.evaluate(() => {
+    __saveMode = 'pending'; __receiptState = 'uncertain';
+    queueChange('setMonthStatus', { month: 1, status: 'Complete', requestId: 'sample-first-queued-request' }, 'Sample first status', { close: false });
+    const payload = { entries: [{ type: 'expense', row: 2, fingerprint: 'fictional-0' }], changes: { amount: 17, notes: 'Sample original note' }, confirmed: true, requestId: 'sample-bulk-queued-request' };
+    queueChange('updateTransactions', payload, 'Sample bulk edit', { close: false });
+    payload.entries[0].row = 99; payload.changes.amount = 999; payload.changes.notes = 'Later draft';
+  });
+  await page.evaluate(() => __pendingSave.failure({ message: 'Sample uncertain status write' }));
+  await expect.poll(() => page.evaluate(() => __calls.filter(call => call.method === 'updateTransactions').length)).toBe(1);
+  const bulk = await page.evaluate(() => __calls.find(call => call.method === 'updateTransactions').args);
+  expect(bulk.entries[0].row).toBe(2);
+  expect(bulk.changes).toEqual({ amount: 17, notes: 'Sample original note' });
+  await page.evaluate(() => __pendingSave.success({ ok: true }));
+  await expect(page.locator('#saveQueueContainer')).toContainText('1 need attention');
+  expect(await page.evaluate(() => __calls.filter(call => call.method === 'setMonthStatus').length)).toBe(1);
+  await page.getByRole('button', { name: 'Review save', exact: true }).click();
+  await expect(page.locator('dialog:modal')).toContainText('Sample uncertain status write');
+  await expect(page.locator('#retryUnconfirmedSave')).toHaveCount(0);
+});
+
+test('late inline creation updates choices without changing a replacement transaction form', async ({ page }) => {
+  await page.locator('#newButton').click();
+  await page.locator('#newEntryPaymentType').click();
+  await page.locator('#entryPaymentTypeName').fill('Sample deferred wallet');
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  await page.locator('#entrySavePaymentType').click();
+  await page.locator('#cancelEntry').click();
+  await fillEntry(page, 'Sample replacement draft', 63);
+  await page.locator('#entryPaymentMethod').selectOption('Cash');
+  await page.evaluate(() => __pendingSave.success({ ok: true }));
+  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
+  await expect(page.locator('#entryDescription')).toHaveValue('Sample replacement draft');
+  await expect(page.locator('#entryPaymentMethod')).toHaveValue('Cash');
+  await expect(page.locator('#entryAmount')).toHaveValue('63');
+});
+
+
+test('queued master saves do not reset a newer journal filter or draft', async ({ page }) => {
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="categories"]').click();
+  await page.locator('#addCategory').click();
+  await page.locator('#lookupName').fill('Sample queued expense category');
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  await page.locator('#saveLookup').click();
+  await page.locator('#lookupType').selectOption('income');
+  await page.locator('#addCategory').click();
+  await page.locator('#lookupName').fill('Sample newer income draft');
+  await page.evaluate(() => __pendingSave.success({ ok: true }));
+  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
+  await expect(page.locator('#lookupType')).toHaveValue('income');
+  await expect(page.locator('#categoryJournal')).toHaveValue('income');
+  await expect(page.locator('#lookupName')).toHaveValue('Sample newer income draft');
+});
+
+test('duplicate Manage submission is ignored without locking the replacement form', async ({ page }) => {
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="groups"]').click();
+  await page.locator('#addExpenseGroup').click();
+  await page.locator('#groupName').fill('Sample single group');
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  await page.locator('#groupForm').evaluate(form => {
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+  });
+  expect(await page.evaluate(() => __calls.filter(call => call.method === 'createExpenseGroup').length)).toBe(1);
+  await page.locator('#addExpenseGroup').click();
+  await page.locator('#groupName').fill('Sample next group draft');
+  await page.evaluate(() => __pendingSave.success({ ok: true }));
+  await expect(page.locator('#saveQueueContainer')).toContainText('0 pending');
+  await expect(page.locator('#groupName')).toHaveValue('Sample next group draft');
+  expect(await page.evaluate(() => state.saveBusy)).toBe(false);
 });

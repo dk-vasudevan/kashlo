@@ -1309,8 +1309,8 @@ test("Overview, Transactions, and Investments edit and delete the selected journ
   element("#entryPaymentMethod").value = "Cash";
   await element("#entryForm").onsubmit({ preventDefault() {} });
   assert.equal(f.expense.cells[1][c.amount - 1], 88);
-  assert.match(element("#formError").textContent, /changed in the sheet/);
-  element("#cancelEntry").onclick();
+  assert.match(vm.runInContext('transactionSaves.find(job => job.status === "failed").error', browser), /changed in the sheet/);
+  assert.equal(element("#modalContainer").innerHTML, "");
   await vm.runInContext("refresh()", browser);
   for (const [view, type] of [
     ["overview", "expense"],
@@ -4474,7 +4474,7 @@ test("bulk Review UI confirms counts, sends notes and snapshot, and reuses reque
     })),
   };
   vm.runInContext(
-    'state.data = snapshot; state.view = "review"; render(); refresh = async () => {}; var calls = []; rpc = async (name, payload) => { calls.push({name,payload}); if (calls.length === 1) throw new Error("Network failure"); return {count:2}; };',
+    'state.data = snapshot; state.view = "review"; render(); refresh = async () => {}; var calls = []; rpc = async (name, payload) => { if(name === "getSubmissionStatus") return {status:"notStarted"}; calls.push({name,payload}); if (calls.length === 1) throw new Error("Network failure"); return {count:2}; };',
     browser,
   );
   assert.match(element("#content").innerHTML, /id="okayAll"/);
@@ -4491,9 +4491,9 @@ test("bulk Review UI confirms counts, sends notes and snapshot, and reuses reque
   assert.equal(element("#modalContainer").innerHTML, "");
   vm.runInContext('openBulkReview("delete", reviewRows());', browser);
   await element("#confirmBulk").onclick();
-  assert.match(element("#bulkError").textContent, /Network failure/);
-  assert.equal(element("#confirmBulk").disabled, false);
-  await element("#confirmBulk").onclick();
+  assert.match(vm.runInContext('transactionSaves.find(job => job.status === "failed").error', browser), /Network failure/);
+  vm.runInContext('reviewTransactionSave(transactionSaves.find(job => job.status === "failed"))', browser);
+  await element("#retryUnconfirmedSave").onclick();
   assert.equal(browser.calls[0].name, "bulkReview");
   assert.equal(
     browser.calls[0].payload.requestId,

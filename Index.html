@@ -2472,7 +2472,7 @@
       aria-atomic="true"
     ></div>
     <div class="notifications">
-      <section id="saveQueueContainer" class="save-queue" aria-label="Transaction saves" hidden></section>
+      <section id="saveQueueContainer" class="save-queue" aria-label="Background saves" hidden></section>
       <div
         id="activityContainer"
         role="status"
@@ -2498,7 +2498,7 @@
         "December",
       ];
       // Shared interface state. The server supplies the configured year and initial month after loading.
-      // loading prevents overlapping refreshes; saveBusy prevents concurrent entry/review actions in this page.
+      // loading prevents overlapping reads; saveBusy protects workspace changes only. Routine writes use the background queue.
       const defaultTransactionFilters = () => ({
         period: "month",
         month: "",
@@ -2734,7 +2734,9 @@
       // Sum transaction amounts with nonnumeric values treated as zero; return an empty row list before loading.
       const sum = (a) => a.reduce((s, t) => s + (Number(t.amount) || 0), 0),
         rows = () => state.data?.transactions || [];
-      const groupStatus = name => state.data?.groupStatuses?.find(record => record.name === name)?.status ||
+      const pendingStatus = (action, matches) => transactionSaves.filter(job => job.action === action && ["queued", "saving"].includes(job.status) && matches(job.payload)).at(-1)?.payload.status;
+      const monthStatus = month => pendingStatus("setMonthStatus", payload => payload.month === month + 1) || state.data?.monthStatus?.[month] || "Not reviewed";
+      const groupStatus = name => pendingStatus("setGroupStatus", payload => payload.name === name) || state.data?.groupStatuses?.find(record => record.name === name)?.status ||
         (rows().some(entry => entry.type === "expense" && entry.trip === name) ? "In progress" : "Not started");
       const availableGroups = (retained = "") => (state.data?.trips || [])
         .filter(name => groupStatus(name) !== "Completed" || name === retained);
@@ -2789,59 +2791,88 @@
         activityFailed = false;
       // Session-only drafts: never persist financial details in browser storage.
       const transactionSaves = [];
-      let processingTransactionSaves = false;
+      let processingTransactionSaves = false, saveQueueExpanded = false;
       const unsettledSaves = () => transactionSaves.filter(job => job.status !== "saved");
       function renderSaveQueue() {
-        const panel = $("#saveQueueContainer");
+        const panel = $("#saveQueueContainer"), retainToggleFocus = document.activeElement?.id === "toggleSaveQueue";
         panel.hidden = transactionSaves.length === 0;
         const pending = transactionSaves.filter(job => ["queued", "saving"].includes(job.status)).length;
         const failed = transactionSaves.filter(job => job.status === "failed").length;
-        panel.innerHTML = '<strong>Transaction saves</strong><p>' +
+        panel.innerHTML = '<strong>Background saves</strong><button type="button" class="textlink" id="toggleSaveQueue" aria-controls="saveQueueDetails" aria-expanded="' + saveQueueExpanded + '" style="margin-inline-start:12px">' + (saveQueueExpanded ? 'Hide details' : 'Show details') + '</button><p>' +
           pending + ' pending · ' + failed + ' need attention</p>' +
           (unsettledSaves().length ? '<p>Keep this tab open until all saves are confirmed.</p>' : '') +
-          transactionSaves.map(job => '<div class="save-queue-row"><strong>' + esc(job.payload.description) +
+          '<div id="saveQueueDetails"' + (saveQueueExpanded ? '' : ' hidden') + '>' + transactionSaves.map(job => '<div class="save-queue-row"><strong>' + esc(job.title || job.payload.description) +
             '</strong><p>' + esc(job.summary) + '</p><p>' + esc({ queued: 'Waiting to save', saving: 'Saving…', saved: 'Saved to Google Sheet',
-              failed: 'Save not confirmed — review this entry' }[job.status]) + '</p>' +
+              failed: 'Save not confirmed — review this change' }[job.status]) + '</p>' +
             (job.status === 'failed' ? '<button type="button" class="button outline" data-save-review="' +
-              esc(job.payload.requestId) + '">Review save</button>' : '') + '</div>').join('');
+              esc(job.payload.requestId) + '">Review save</button>' : '') + '</div>').join('') + '</div>';
+        $("#toggleSaveQueue").onclick = () => { saveQueueExpanded = !saveQueueExpanded; renderSaveQueue(); };
+        if (retainToggleFocus) $("#toggleSaveQueue").focus({ preventScroll: true });
         document.querySelectorAll('[data-save-review]').forEach(button => {
           button.onclick = () => reviewTransactionSave(transactionSaves.find(job => job.payload.requestId === button.dataset.saveReview));
         });
-        if (transactionSaves.length) announce(pending + ' transaction saves pending. ' + failed + ' need attention. ' +
+        if (transactionSaves.length) announce(pending + ' saves pending. ' + failed + ' need attention. ' +
           transactionSaves.filter(job => job.status === 'saved').length + ' saved.');
+      }
+      function submittedChangeValue(value) {
+        if (Array.isArray(value)) return value.map(entry => entry && typeof entry === "object"
+          ? (entry.type || "Transaction") + " · row " + entry.row : String(entry)).join("; ");
+        if (value && typeof value === "object") return Object.entries(value)
+          .filter(([key]) => key !== "fingerprint").map(([key, item]) => key + ": " + submittedChangeValue(item)).join("; ");
+        return String(value ?? "—");
       }
       function reviewTransactionSave(job) {
         if (!job || job.status !== "failed" || state.saveBusy) return;
-        if (job.retryState === "notStarted") { openEntry(null, job); return; }
+        if ((job.action || "addTransaction") === "addTransaction" && job.retryState === "notStarted") { openEntry(null, job); return; }
         showModalContent('<dialog class="modal" aria-labelledby="saveReviewTitle"><div class="modal-head"><h2 id="saveReviewTitle">Check this save</h2><button type="button" class="close" aria-label="Close dialog">×</button></div><p>' +
-          esc(job.payload.description) + ' · ' + esc(job.payload.date) + ' · ' + esc(job.payload.amount) +
+          esc(job.title || job.payload.description) + (job.action && job.action !== 'addTransaction' ? '' : ' · ' + esc(job.payload.date) + ' · ' + esc(job.payload.amount)) +
           '</p><div class="notice warning">' + esc(job.error) +
-          ' The result is uncertain. Check your sheet before entering this transaction again.</div><details><summary>Submitted details</summary><dl>' +
-          Object.entries(job.payload).filter(([key]) => !['requestId', 'workspaceRevision'].includes(key))
+          (job.retryState === 'notStarted' ? ' This change was not written. Correct it in the app, or retry the identical request.' : ' The result is uncertain. Check your sheet before starting this action again.') + '</div><details><summary>Submitted details</summary><dl>' +
+          Object.entries(job.payload).filter(([key]) => !['requestId', 'workspaceRevision', 'fingerprint', 'confirmed'].includes(key))
             .map(([key, value]) => '<dt>' + esc({ type: 'Journal', description: 'Description', amount: 'Amount',
               date: 'Date', category: 'Category', trip: 'Expense group', notes: 'Notes',
-              paymentMethod: 'Payment method', paymentDetail: 'Payment account / app' }[key]) + '</dt><dd>' + esc(value || '—') + '</dd>').join('') +
+              paymentMethod: 'Payment method', paymentDetail: 'Payment account / app', sourceType: 'Original journal', row: 'Sheet row', entries: 'Selected transactions', changes: 'Changes', name: 'Name', month: 'Month', status: 'Status', previousStatus: 'Previous status', action: 'Action' }[key] || key) + '</dt><dd>' + esc(submittedChangeValue(value)) + '</dd>').join('') +
           '</dl></details><p>Dismissing this notice does not cancel or delete anything in your sheet.</p><div class="modal-footer"><button type="button" class="button outline" id="closeSaveReview" autofocus>Close</button><button type="button" class="button outline" id="dismissSaveNotice">Dismiss notice</button>' +
-          (job.retryState === 'unknown' ? '<button type="button" class="button" id="retryUnconfirmedSave">Retry same save</button>' : '') + '</div></dialog>');
+          (['unknown', 'notStarted'].includes(job.retryState) ? '<button type="button" class="button" id="retryUnconfirmedSave">Retry same save</button>' : '') + '</div></dialog>');
         $(".close").onclick = $("#closeSaveReview").onclick = closeModal;
         $("#dismissSaveNotice").onclick = () => {
           transactionSaves.splice(transactionSaves.indexOf(job), 1);
           closeModal(); renderSaveQueue();
         };
-        if (job.retryState === 'unknown') $("#retryUnconfirmedSave").onclick = () => {
-          closeModal(); enqueueTransaction(job.payload, job);
+        if (['unknown', 'notStarted'].includes(job.retryState)) $("#retryUnconfirmedSave").onclick = () => {
+          closeModal(); return enqueueMutation(job.action || "addTransaction", job.payload, job.title, { retryJob: job, summary: job.summary, onSuccess: job.onSuccess }).completion;
         };
       }
-      function enqueueTransaction(payload, retryJob = null) {
-        const job = retryJob || { payload: null };
-        if (retryJob && retryJob.status !== "failed") return;
-        job.payload = Object.freeze({ ...payload,
-          workspaceRevision: retryJob?.payload.workspaceRevision ?? state.data?.workspaceRevision });
-        job.summary = payload.date + ' · ' + money(payload.amount);
+      // Freeze every command at submission; later forms must never alter queued values.
+      // The server revalidates fingerprints and workspace revisions at execution time.
+      function enqueueMutation(action, payload, title, options = {}) {
+        const existing = transactionSaves.find(job => job.payload.requestId === payload.requestId && ["queued", "saving"].includes(job.status));
+        if (existing) return existing;
+        const job = options.retryJob || {};
+        const deepFreeze = value => {
+          if (value && typeof value === "object") { Object.values(value).forEach(deepFreeze); Object.freeze(value); }
+          return value;
+        };
+        job.payload = deepFreeze(JSON.parse(JSON.stringify({ ...payload,
+          workspaceRevision: options.retryJob?.payload.workspaceRevision ?? state.data?.workspaceRevision })));
+        job.action = action; job.title = title || payload.description || action;
+        job.summary = options.summary || "Changes save in the order submitted.";
+        job.onSuccess = options.onSuccess;
         job.status = "queued"; job.error = ""; job.retryState = "unknown";
-        if (!retryJob) transactionSaves.push(job);
+        job.completion = new Promise(resolve => { job.settle = resolve; });
+        if (!options.retryJob) transactionSaves.push(job);
         renderSaveQueue();
         void processTransactionSaves();
+        return job;
+      }
+      function queueChange(action, payload, title, options = {}) {
+        if (options.close !== false) closeModal();
+        return enqueueMutation(action, payload, title, options).completion;
+      }
+      function enqueueTransaction(payload, retryJob = null) {
+        return enqueueMutation("addTransaction", payload, payload.description, {
+          retryJob, summary: payload.date + ' · ' + money(payload.amount)
+        }).completion;
       }
       async function processTransactionSaves() {
         if (processingTransactionSaves) return;
@@ -2849,22 +2880,28 @@
         try {
           let job;
           while ((job = transactionSaves.find(item => item.status === "queued"))) {
+            const settleAttempt = job.settle;
             job.status = "saving"; renderSaveQueue();
             try {
-              await rpc("addTransaction", job.payload);
+              job.result = await rpc(job.action || "addTransaction", job.payload);
               job.status = "saved";
             } catch (error) {
               job.status = "failed"; job.error = error.message;
               try {
                 const receipt = await rpc("getSubmissionStatus", {
                   requestId: job.payload.requestId, workspaceRevision: job.payload.workspaceRevision });
-                if (receipt.status === "saved") job.status = "saved";
+                if (receipt.status === "saved") { job.status = "saved"; job.result = receipt.result; }
                 else job.retryState = receipt.status === "notStarted" ? "notStarted" : "uncertain";
               } catch (_) { job.retryState = "unknown"; }
             }
+            const outcome = { ok: job.status === "saved", result: job.result, error: job.error };
+            if (job.status === "failed") saveQueueExpanded = true;
+            if (job.status === "saved" && job.onSuccess) {
+              try { job.onSuccess(job.result); } catch (_) { /* The confirmed write remains saved; refresh reconciles cached choices. */ }
+            }
             renderSaveQueue();
             if (job.status === "saved") {
-              if (job.payload.type === "investment") celebrateInvestment(job.payload.amount);
+              if ((job.action || "addTransaction") === "addTransaction" && job.payload.type === "investment") celebrateInvestment(job.payload.amount);
               const completed = job;
               setTimeout(() => {
                 const index = transactionSaves.indexOf(completed);
@@ -2878,6 +2915,7 @@
               await refresh({ incremental: true });
               renderSaveQueue();
             }
+            settleAttempt?.(outcome);
           }
         } finally { processingTransactionSaves = false; }
       }
@@ -4279,21 +4317,6 @@
         );
       }
 
-      // Save a group and update the cached master list for Manage and transaction choices.
-      async function createGroup(name, requestId) {
-        const result = await rpc("createExpenseGroup", { name, requestId });
-        if (!result || !Array.isArray(result.groups) || !result.name)
-          throw new Error(
-            "Unexpected expense group response. Refresh and check the sheet.",
-          );
-        state.data.trips = result.groups;
-        if (result.created) {
-          state.data.groupStatuses ||= [];
-          state.data.groupStatuses.push({ name: result.name, status: "Not started" });
-        }
-        return result;
-      }
-
       function openManageAddDialog(title, markup, cancelId) {
         showModalContent('<dialog class="modal" aria-labelledby="manageAddTitle"><div class="modal-head"><h1 id="manageAddTitle">' +
           esc(title) + '</h1><button type="button" class="close" aria-label="Close dialog">×</button></div>' + markup + '</dialog>');
@@ -4308,24 +4331,20 @@
           '" placeholder="For example, Wedding or House construction"></div><div class="modal-footer"><button type="button" class="button outline" id="cancelGroup">Cancel</button>' +
           '<button class="button" id="saveGroup">Add group</button></div><p class="formerror" id="groupError" role="alert"></p></form>', "cancelGroup");
         let requestId = id();
+        let groupSubmitted = false;
         $("#groupForm").onsubmit = async event => {
           event.preventDefault();
+          if (groupSubmitted) return;
           if (state.saveBusy || !loaded()) return;
           const name = $("#groupName").value.trim();
           if (!name) { $("#groupError").textContent = "Enter a group name."; return; }
-          setSaveBusy(true);
-          const save = $("#saveGroup");
-          save.disabled = true;
-          $("#groupError").textContent = "";
-          try {
-            const result = await createGroup(name, requestId);
-            requestId = id();
-            closeModal(); render();
-            toast(result.created ? "Expense group added." : "This expense group already exists.");
-          } catch (error) {
-            $("#groupError").textContent = error.message +
-              " If the result is uncertain, refresh and check the saved groups before starting again.";
-          } finally { setSaveBusy(false); save.disabled = false; }
+          groupSubmitted = true;
+          $("#saveGroup").disabled = true;
+          return queueChange("createExpenseGroup", { name, requestId }, "Add expense group: " + name, { onSuccess: result => {
+            state.data.trips = result.groups;
+            state.data.groupStatuses ||= [];
+            if (result.created) state.data.groupStatuses.push({ name: result.name, status: "Not started" });
+          } });
         };
       }
       function groupManager() {
@@ -4399,8 +4418,10 @@
         (editing ? $("#manageChoiceName") : $("#cancelManageChoice")).focus();
         if (needsCategory) bindDescriptionDefaults("manageDefault");
         const requestId = id();
+        let manageSubmitted = false;
         $("#manageChoiceForm").onsubmit = async event => {
           event.preventDefault();
+          if (manageSubmitted) return;
           if (state.saveBusy) return;
           const payload = { ...choice, requestId, confirmed: !editing };
           if (editing) payload.newName = $("#manageChoiceName").value;
@@ -4409,22 +4430,10 @@
             try { payload.defaults = readDescriptionDefaults("manageDefault"); }
             catch (error) { $("#manageChoiceError").textContent = error.message; return; }
           }
-          setSaveBusy(true);
+          manageSubmitted = true;
           $("#saveManageChoice").disabled = true;
-          $("#manageChoiceError").textContent = "";
-          try {
-            await rpc("manageChoice", payload);
-            closeModal();
-            await refresh();
-            if (choice.kind === "group" && editing && state.trip === choice.name) state.trip = payload.newName.trim();
-            toast(choice.kind === "group"
-              ? (editing ? "Expense group renamed and transaction tags updated." : "Expense group removed and its transaction tags cleared.")
-              : editing ? (choice.kind === "category" ? "Category renamed and existing transactions updated." : "Saved choice updated.") : "Saved choice removed.");
-          } catch (error) {
-            $("#manageChoiceError").textContent = error.message +
-              " If the result is uncertain, refresh and check before starting again.";
-            $("#saveManageChoice").disabled = false;
-          } finally { setSaveBusy(false); }
+          return queueChange("manageChoice", payload, (editing ? "Edit " : "Remove ") + label + ": " + choice.name,
+            { onSuccess: () => { if (choice.kind === "group" && editing && state.trip === choice.name) state.trip = payload.newName.trim(); } });
         };
       }
       function manage() {
@@ -4543,23 +4552,11 @@
           '<p class="formerror" id="automaticError" role="alert"></p><div class="modal-footer"><button type="button" class="button outline" id="automaticCancel">Cancel</button><button class="button" id="automaticSave">Save monthly entry</button></div></form>'
         );
       }
-      async function saveAutomaticRequest(payload, button, automaticRequests, errorId, closeForm = false) {
-        if (state.saveBusy) return;
-        setSaveBusy(true); button.disabled = true;
-        try {
-          if (!automaticRequests.has(button)) automaticRequests.set(button, { ...payload, requestId: id() });
-          await rpc("saveAutomaticEntry", automaticRequests.get(button));
-          if (closeForm) closeModal();
-          await refresh();
-          toast("Automatic entries updated. Check Review for added transactions.");
-        } catch (error) {
-          try {
-            const status = await rpc("getSubmissionStatus", { requestId: automaticRequests.get(button).requestId });
-            if (status.status === "notStarted") automaticRequests.delete(button);
-            if (status.status === "saved") { if (closeForm) closeModal(); await refresh(); toast("Automatic entries updated."); return; }
-          } catch (statusError) { /* Keep the identical request when the outcome is unknown. */ }
-          $("#" + errorId).textContent = error.message + " Refresh and check before retrying.";
-        } finally { setSaveBusy(false); button.disabled = false; }
+      function saveAutomaticRequest(payload, button, automaticRequests, closeForm = false) {
+        if (state.saveBusy || button.disabled) return;
+        button.disabled = true;
+        if (!automaticRequests.has(button)) automaticRequests.set(button, { ...payload, requestId: id() });
+        return queueChange("saveAutomaticEntry", automaticRequests.get(button), "Monthly entry: " + (payload.description || payload.action), { close: closeForm });
       }
 
       function bindAutomaticManager() {
@@ -4571,7 +4568,7 @@
         document.querySelectorAll("[data-auto-action]").forEach(button => {
           button.onclick = () => saveAutomaticRequest({
             id: entries[Number(button.dataset.autoIndex)].id, action: button.dataset.autoAction
-          }, button, requests, "automaticListError");
+          }, button, requests);
         });
       }
       function openAutomaticEntry(entry = null) {
@@ -4639,8 +4636,10 @@
           $("#automaticDescriptionTrigger").focus();
 
         } else $("#automaticType").focus();
+        let automaticSubmitted = false;
         $("#automaticForm").onsubmit = event => {
           event.preventDefault();
+          if (automaticSubmitted) return;
           for (const [id, label] of [["automaticDescription", "Description"], ["automaticCategory", "Category"]]) {
             if (!$("#" + id).value) {
               $("#automaticError").textContent = "Choose a " + label.toLowerCase() + ".";
@@ -4648,11 +4647,12 @@
               return;
             }
           }
-          saveAutomaticRequest({ action: "save", id: $("#automaticId").value || undefined, type: $("#automaticType").value,
+          automaticSubmitted = true;
+          return saveAutomaticRequest({ action: "save", id: $("#automaticId").value || undefined, type: $("#automaticType").value,
             description: $("#automaticDescription").value, amount: $("#automaticAmount").value,
             category: $("#automaticCategory").value, firstDate: $("#automaticFirstDate").value,
             trip: $("#automaticGroup").value, paymentMethod: $("#automaticMethod").value,
-            paymentDetail: $("#automaticDetail").value, notes: $("#automaticNotes").value }, $("#automaticSave"), automaticRequests, "automaticError", true);
+            paymentDetail: $("#automaticDetail").value, notes: $("#automaticNotes").value }, $("#automaticSave"), automaticRequests, true);
         };
       }
       function descriptionDefaults(type, description) {
@@ -4707,8 +4707,10 @@
             $("#newLookupCategory").focus();
           };
         }
+        let lookupSubmitted = false;
         $("#lookupForm").onsubmit = async (event) => {
           event.preventDefault();
+          if (lookupSubmitted) return;
           if (state.saveBusy || !loaded()) return;
           const payload = {
             kind: descriptions ? "description" : "category",
@@ -4733,33 +4735,12 @@
               "Enter a name for each required field.";
             return;
           }
-          setSaveBusy(true);
+          lookupSubmitted = true;
           $("#saveLookup").disabled = true;
-          journal.disabled = true;
-          $("#lookupError").textContent = "";
-          try {
-            const result = await rpc("addLookupOption", payload);
-            state.lookupType = payload.type; closeModal();
-            await refresh();
-            toast(
-              result.created
-                ? "Saved to your sheet. Ready for new transactions."
-                : "This choice already exists.",
-            );
-          } catch (error) {
-            if ($("#lookupError"))
-              $("#lookupError").textContent = error.message;
-            else toast(error.message, true);
-          } finally {
-            setSaveBusy(false);
-            if (
-              state.view === "payments" &&
-              state.manageSection !== "payments"
-            ) {
-              if ($("#saveLookup")) $("#saveLookup").disabled = false;
-              if (journal.isConnected !== false) journal.disabled = false;
-            }
-          }
+          closeModal();
+          state.lookupType = payload.type;
+          render(true);
+          return queueChange("addLookupOption", payload, "Add " + payload.kind + ": " + payload.name, { close: false });
         };
       }
       function lookupFormMarkup(descriptions, type) {
@@ -5016,7 +4997,7 @@
           event.preventDefault();
           if (state.saveBusy || state.loading) return;
           if (unsettledSaves().length) {
-            $("#profileError").textContent = "Finish or review pending transaction saves before changing workspace settings.";
+            $("#profileError").textContent = "Finish or review pending saves before changing workspace settings.";
             return;
           }
           const firstSetup = state.profile.setupRequired;
@@ -5068,6 +5049,7 @@
           }
         };
       }
+      let paymentChoiceVersion = 0;
       const paymentMethods = () =>
         settings()?.paymentMethods || ["Bank transfer", "Card", "UPI", "Cash"];
       const namedPaymentMethods = () =>
@@ -5086,41 +5068,29 @@
           'PaymentTypeError" role="alert"></p>'
         );
       }
-      async function savePaymentType(name) {
-        const result = await rpc("addPaymentType", { name, requestId: id() });
-        state.data.config.paymentMethods = result.paymentMethods;
-        state.data.paymentOptions = result.paymentOptions;
-        return result;
-      }
       function bindPaymentTypeCreator(prefix, onSaved) {
         const button = $("#" + prefix + "SavePaymentType");
         button.onclick = async () => {
-          if (state.saveBusy || !loaded()) return;
+          if (state.saveBusy || button.disabled || !loaded()) return;
           const input = $("#" + prefix + "PaymentTypeName"),
             error = $("#" + prefix + "PaymentTypeError");
           if (!input.value.trim()) {
             error.textContent = "Enter a payment method name.";
             return;
           }
-          setSaveBusy(true);
-          button.disabled = true;
-          input.disabled = true;
-          error.textContent = "";
-          try {
-            const result = await savePaymentType(input.value);
-            onSaved(result);
-            toast(
-              result.created
-                ? "Payment method created."
-                : "This payment method already exists.",
-            );
-          } catch (failure) {
-            error.textContent = failure.message;
-          } finally {
-            setSaveBusy(false);
-            button.disabled = false;
-            input.disabled = false;
-          }
+          button.disabled = true; input.disabled = true; error.textContent = "";
+          const context = $("#modalContainer").querySelector?.("dialog"), name = input.value, choiceVersion = paymentChoiceVersion,
+            chosenMethod = prefix === "entry" ? $("#entryPaymentMethod").value : "";
+          const update = result => {
+            state.data.config.paymentMethods = result.paymentMethods;
+            state.data.paymentOptions = result.paymentOptions;
+            if (prefix === "manage") { if (result.name !== "Cash" && paymentChoiceVersion === choiceVersion) state.paymentOptionType = result.name; }
+            else if (context?.isConnected !== false && input.isConnected !== false && $("#entryType").value !== "income" && $("#entryPaymentMethod").value === chosenMethod) onSaved(result);
+          };
+          if (prefix === "manage") return queueChange("addPaymentType", { name, requestId: id() }, "Add payment method: " + name, { onSuccess: update });
+          const outcome = await queueChange("addPaymentType", { name, requestId: id() }, "Add payment method: " + name,
+            { close: false, onSuccess: update });
+          if (input.isConnected !== false) { if (!outcome.ok) error.textContent = outcome.error; button.disabled = false; input.disabled = false; }
         };
         $("#" + prefix + "PaymentTypeName").onkeydown = (event) => {
           if (event.key === "Enter") {
@@ -5132,33 +5102,27 @@
       function openPaymentMethodForm() {
         if (state.saveBusy || !loaded()) return;
         openManageAddDialog("Add payment method", '<div class="field"><label for="managePaymentTypeName">Payment method name</label><input id="managePaymentTypeName" autofocus autocomplete="off" maxlength="60" placeholder="For example, Wallet or Cheque"><small>Custom methods can be used on their own, or with an optional account / app.</small></div><p class="formerror" id="managePaymentTypeError" role="alert"></p><div class="modal-footer"><button type="button" class="button outline" id="cancelPaymentMethod">Cancel</button><button type="button" class="button" id="manageSavePaymentType">Add payment method</button></div>', "cancelPaymentMethod");
-        bindPaymentTypeCreator("manage", result => {
-          if (result.name !== "Cash") state.paymentOptionType = result.name;
-          closeModal(); render();
-        });
+        bindPaymentTypeCreator("manage");
       }
       function openPaymentAccountForm() {
         if (state.saveBusy || !loaded() || !namedPaymentMethods().length) return;
+        paymentChoiceVersion++;
         openManageAddDialog("Add account / app",
           '<form id="paymentOptionForm"><div class="formgrid"><div class="field"><label for="paymentOptionType">Payment method</label><select id="paymentOptionType">' +
           selectOptions(namedPaymentMethods(), state.paymentOptionType) +
           '</select></div><div class="field"><label for="paymentOptionName">Payment account / app</label><input id="paymentOptionName" required autofocus autocomplete="off" maxlength="100" placeholder="For example, Example Bank savings"></div></div><div class="modal-footer"><button type="button" class="button outline" id="cancelPaymentAccount">Cancel</button><button class="button" id="addPaymentOption">Add account / app</button></div><p class="formerror" id="paymentOptionError" role="alert"></p></form>', "cancelPaymentAccount");
-        $("#paymentOptionType").onchange = event => { state.paymentOptionType = event.target.value; };
+        $("#paymentOptionType").onchange = event => { paymentChoiceVersion++; state.paymentOptionType = event.target.value; };
         let requestId = id();
+        let accountSubmitted = false;
         $("#paymentOptionForm").onsubmit = async event => {
           event.preventDefault();
+          if (accountSubmitted) return;
           if (state.saveBusy || !loaded()) return;
-          setSaveBusy(true);
-          const save = $("#addPaymentOption");
-          save.disabled = true;
-          $("#paymentOptionError").textContent = "";
-          try {
-            await savePaymentOption("add", $("#paymentOptionType").value, $("#paymentOptionName").value, requestId);
-            requestId = id();
-            closeModal(); render();
-            toast("Payment account / app added.");
-          } catch (error) { $("#paymentOptionError").textContent = error.message; }
-          finally { setSaveBusy(false); save.disabled = false; }
+          accountSubmitted = true;
+          $("#addPaymentOption").disabled = true;
+          const method = $("#paymentOptionType").value, name = $("#paymentOptionName").value;
+          return queueChange("managePaymentOption", { action: "add", method, name, requestId }, "Add account / app: " + name,
+            { onSuccess: result => { state.data.paymentOptions = result.paymentOptions; } });
         };
       }
       function payments() {
@@ -5187,16 +5151,6 @@
             .join("") +
           "</div>"
         );
-      }
-      async function savePaymentOption(action, method, name, requestId) {
-        const result = await rpc("managePaymentOption", {
-          action,
-          method,
-          name,
-          requestId,
-        });
-        state.data.paymentOptions = result.paymentOptions;
-        return result;
       }
       // Keep the same review ordering for both display and action-button indexes.
       // Group by journal and normalized description, then month/date and amount.
@@ -5323,7 +5277,7 @@
               ">" +
               selectOptions(
                 settings()?.monthStatuses || [],
-                state.data?.monthStatus?.[i] || "Not reviewed",
+                monthStatus(i),
               ) +
               "</select></td></tr>",
           ).join("") +
@@ -5744,28 +5698,21 @@
         );
         document.querySelectorAll("[data-auto-okay]").forEach(button => {
           button.onclick = async () => {
-            if (state.saveBusy) return;
+            if (state.saveBusy || button.disabled) return;
             const entry = flagged[Number(button.dataset.autoOkay)];
-            setSaveBusy(true); button.disabled = true;
-            try {
-              await rpc("setReview", { type: entry.type, row: entry.row, fingerprint: entry.fingerprint,
-                decision: "Okay", acceptAutomatic: true, note: entry.reviewNote || "", requestId: id() });
-              await refresh();
-              toast("Automatic entry accepted.");
-            } catch (error) { toast(error.message, true); }
-            finally { setSaveBusy(false); button.disabled = false; }
+            button.disabled = true;
+            return queueChange("setReview", { type: entry.type, row: entry.row, fingerprint: entry.fingerprint,
+              decision: "Okay", acceptAutomatic: true, note: entry.reviewNote || "", requestId: id() }, "Accept automatic entry: " + entry.description, { close: false });
           };
         });
         document.querySelectorAll("[data-okay]").forEach(
           (b) =>
             (b.onclick = async () => {
-              if (state.saveBusy) return;
+              if (state.saveBusy || b.disabled) return;
               const i = Number(b.dataset.okay),
                 t = flagged[i],
                 decision = "Okay";
               if (!t || !pendingReviewDuplicate(t)) return;
-              // Block another review/entry save while this review request is in flight.
-              setSaveBusy(true);
               b.disabled = true;
               const payload = {
                 type: t.type,
@@ -5785,21 +5732,7 @@
                 note: $("#note_" + i).value,
                 requestId: id(),
               };
-              // After saving, fetch fresh issues and totals so the server response is reflected in the page.
-              try {
-                await rpc("setReview", payload);
-                toast(
-                  t.duplicateGroup
-                    ? "Duplicate group marked Okay. All amounts are unchanged."
-                    : "Entry marked Okay. Its amount is unchanged.",
-                );
-                await refresh();
-              } catch (e) {
-                toast(e.message, true);
-                b.disabled = false;
-              } finally {
-                setSaveBusy(false);
-              }
+              return queueChange("setReview", payload, "Accept duplicate group: " + t.description, { close: false });
             }),
         );
         document.querySelectorAll("[data-correct]").forEach((button) => {
@@ -5817,43 +5750,26 @@
         document.querySelectorAll(".group-status").forEach(select => {
           const name = state.data.trips[Number(select.dataset.groupIndex)];
           select.value = groupStatus(name);
-          select.onchange = async () => {
-            const previous = groupStatus(name);
-            if (state.saveBusy) { select.value = previous; return; }
-            setSaveBusy(true);
-            select.disabled = true;
-            try {
-              const result = await rpc("setGroupStatus", { name, status: select.value, previousStatus: previous, requestId: id() });
-              state.data.groupStatuses = (state.data.groupStatuses || []).filter(record => record.name !== name);
-              state.data.groupStatuses.push({ name, status: result.status });
-              toast("Expense group status updated.");
-            } catch (error) { select.value = previous; toast(error.message, true); }
-            finally { select.disabled = false; setSaveBusy(false); }
+          select.onchange = () => {
+            if (state.saveBusy) { select.value = groupStatus(name); return; }
+            const previousStatus = groupStatus(name), status = select.value;
+            return queueChange("setGroupStatus", { name, status, previousStatus, requestId: id() }, "Group status: " + name,
+              { close: false, summary: status, onSuccess: result => {
+                state.data.groupStatuses = (state.data.groupStatuses || []).filter(record => record.name !== name);
+                state.data.groupStatuses.push({ name, status: result.status });
+              } });
           };
         });
-        // Send month index + 1 to the server; restore the previous displayed status if saving fails.
-        document.querySelectorAll(".month-status").forEach(
-          (s) =>
-            (s.onchange = async () => {
-              const month = Number(s.dataset.month),
-                previous = state.data.monthStatus[month];
-              s.disabled = true;
-              try {
-                await rpc("setMonthStatus", {
-                  month: month + 1,
-                  status: s.value,
-                  requestId: id(),
-                });
-                state.data.monthStatus[month] = s.value;
-                toast("Month status updated in the sheet.");
-              } catch (e) {
-                s.value = previous;
-                toast(e.message, true);
-              } finally {
-                s.disabled = false;
-              }
-            }),
-        );
+        document.querySelectorAll(".month-status").forEach(select => {
+          const month = Number(select.dataset.month);
+          select.value = monthStatus(month);
+          select.onchange = () => {
+            if (state.saveBusy) { select.value = monthStatus(month); return; }
+            const status = select.value;
+            return queueChange("setMonthStatus", { month: month + 1, status, requestId: id() }, "Month status: " + MONTHS[month],
+              { close: false, summary: status, onSuccess: () => { state.data.monthStatus[month] = status; } });
+          };
+        });
       }
       // Switch pages and reset search text and selected trip; the selected month and journal filter persist.
       function navigate(view) {
@@ -5945,7 +5861,13 @@
             for (const key of expandedTransactions)
               if (!currentKeys.has(key)) expandedTransactions.delete(key);
           }
-          selectedTransactions.clear();
+          if (options.incremental === true && sameWorkspace) {
+            for (const [key, selected] of selectedTransactions) {
+              const current = data.transactions.find(entry => entry.type === selected.type && entry.row === selected.row && entry.fingerprint === selected.fingerprint);
+              if (current) selectedTransactions.set(key, current);
+              else selectedTransactions.delete(key);
+            }
+          } else selectedTransactions.clear();
           state.data = data;
           state.setupRequired = false;
           if (previousYear !== data.config.year) {
@@ -6113,8 +6035,7 @@
       // Saving is disabled before data has loaded. The server performs the final input validation.
       function openEntry(transaction = null, queuedJob = null) {
         if (state.saveBusy) return;
-        const isConnected = loaded(),
-          entryContext = captureViewContext();
+        const isConnected = loaded();
         showModalContent(
           '<dialog class="modal" aria-labelledby="entryTitle"><div class="modal-head"><h2 id="entryTitle">A new entry.</h2><button class="close" aria-label="Close dialog">×</button></div>' +
           (!isConnected
@@ -6315,31 +6236,18 @@
             $("#inlinePaymentError").textContent = "Enter a name.";
             return;
           }
-          setSaveBusy(true);
-          $("#entryPaymentMethod").disabled = true;
-          $("#inlinePaymentType").disabled = true;
-          $("#inlinePaymentName").disabled = true;
-          $("#saveInlinePayment").disabled = true;
-          try {
-            const method = $("#inlinePaymentType").value;
-            const result = await savePaymentOption(
-              "add",
-              method,
-              $("#inlinePaymentName").value,
-              paymentRequestId,
-            );
-            $("#entryPaymentMethod").value = method;
-            populatePayment();
-            $("#entryPaymentDetail").value = result.name;
-          } catch (error) {
-            $("#inlinePaymentError").textContent = error.message;
-          } finally {
-            setSaveBusy(false);
-            $("#entryPaymentMethod").disabled = false;
-            $("#inlinePaymentType").disabled = false;
-            $("#inlinePaymentName").disabled = false;
-            $("#saveInlinePayment").disabled = false;
-          }
+          const input = $("#inlinePaymentName"), save = $("#saveInlinePayment"), error = $("#inlinePaymentError"), methodControl = $("#inlinePaymentType");
+          if (save.disabled) return;
+          const method = methodControl.value, parent = $("#entryForm"), chosenMethod = $("#entryPaymentMethod").value, chosenDetail = $("#entryPaymentDetail").value;
+          save.disabled = input.disabled = methodControl.disabled = true;
+          const outcome = await queueChange("managePaymentOption", { action: "add", method, name: input.value, requestId: paymentRequestId }, "Add account / app: " + input.value,
+            { close: false, onSuccess: result => {
+              state.data.paymentOptions = result.paymentOptions;
+              if (parent.isConnected !== false && $("#entryType").value !== "income" && $("#entryPaymentMethod").value === chosenMethod && $("#entryPaymentDetail").value === chosenDetail) {
+                $("#entryPaymentMethod").value = method; populatePayment(); $("#entryPaymentDetail").value = result.name;
+              }
+            } });
+          if (parent.isConnected !== false) { if (!outcome.ok) error.textContent = outcome.error; save.disabled = input.disabled = methodControl.disabled = false; }
         };
         $("#inlinePaymentName").onkeydown = (event) => {
           if (event.key === "Enter") {
@@ -6444,7 +6352,7 @@
         };
         updateSavedAmountChoices();
         // Allocate one request ID per opened entry dialog and reuse it for retries.
-        // New entries leave the form immediately; edits retain their blocking save.
+        // New entries and corrections leave the form immediately after being queued.
         let requestId = queuedJob?.payload.requestId || id();
         let submitted = false;
         $("#entryForm").onsubmit = async (e) => {
@@ -6479,37 +6387,12 @@
             enqueueTransaction(payload, queuedJob);
             return;
           }
-          setSaveBusy(true);
+          submitted = true;
           $("#saveEntry").disabled = true;
-          $("#saveEntry").textContent = "Saving…";
-          $("#formError").textContent = "";
-          // On success, close the dialog and refresh the live snapshot to include the saved transaction.
-          try {
-            payload.sourceType = transaction.type;
-            payload.row = transaction.row;
-            payload.fingerprint = transaction.fingerprint;
-            await rpc("updateTransaction", payload);
-            closeModal();
-            toast(
-              payload.type !== transaction.type
-                    ? "Transaction moved to " + (payload.type === "investment" ? "Investments" : "Expenses") + ". Updating totals and review checks."
-                    : "Transaction updated. Updating totals and review checks.",
-            );
-            restoreViewContext(entryContext);
-            await refresh({ incremental: true,
-              editedTransaction: payload.type === transaction.type ? transaction : null });
-          } catch (e) {
-            // Keep the dialog and request ID on failure. Read-only validation can be
-            // corrected and retried; a request that started writing stays protected.
-            $("#formError").textContent =
-              e.message +
-              " If the save result is uncertain, refresh and check the sheet before trying again.";
-            $("#saveEntry").disabled = false;
-            $("#saveEntry").textContent = "Retry same submission";
-          } finally {
-            // Clear the busy flag even when the server rejects the submission.
-            setSaveBusy(false);
-          }
+          payload.sourceType = transaction.type;
+          payload.row = transaction.row;
+          payload.fingerprint = transaction.fingerprint;
+          return queueChange("updateTransaction", payload, "Edit transaction: " + transaction.description);
         };
         if (queuedJob) {
           const draft = queuedJob.payload;
@@ -6633,8 +6516,10 @@
           patch = null; $("#bulkEditFields").hidden = false; $("#bulkEditPreview").hidden = true;
           $("#backBulkEdit").hidden = true; $("#saveBulkEdit").textContent = 'Review changes';
         };
+        let bulkSubmitted = false;
         $("#bulkEditForm").onsubmit = async event => {
           event.preventDefault();
+          if (bulkSubmitted) return;
           if (state.saveBusy) return;
           $("#bulkEditError").textContent = '';
           if (!patch) {
@@ -6680,14 +6565,10 @@
               '<details><summary>Selected transactions (' + entries.length + ')</summary><ul>' + selected.map(t => '<li>' + esc(t.description || 'Missing description') + ' · ' + esc(dateLabel(t.date)) + ' · ' + esc(t.type) + ' · ' + esc(money(t.amount)) + '</li>').join('') + '</ul></details>';
             $("#saveBulkEdit").textContent = 'Confirm changes'; return;
           }
-          setSaveBusy(true); $("#saveBulkEdit").disabled = true; $("#saveBulkEdit").textContent = 'Saving…';
-          try {
-            const result = await rpc('updateTransactions', { entries, changes: patch, requestId, confirmed: true });
-            selectedTransactions.clear(); closeModal(); toast(result.count + ' transactions updated.'); await refresh();
-          } catch (error) {
-            $("#bulkEditError").textContent = error.message + ' If the result is uncertain, refresh and check the sheet before starting another edit.';
-            $("#saveBulkEdit").disabled = false; $("#saveBulkEdit").textContent = 'Retry same changes';
-          } finally { setSaveBusy(false); updateTransactionSelection(); }
+          bulkSubmitted = true;
+          $("#saveBulkEdit").disabled = true;
+          selectedTransactions.clear();
+          return queueChange("updateTransactions", { entries, changes: patch, requestId, confirmed: true }, "Edit " + entries.length + " transactions");
         };
         $("#cancelBulkEdit").focus();
       }
@@ -6704,22 +6585,13 @@
         $(".close").onclick = close;
         $("#cancelSelectedDeletion").onclick = close;
         $("#cancelSelectedDeletion").focus();
+        let confirmedSubmission = false;
         $("#confirmSelectedDeletion").onclick = async () => {
-          if (state.saveBusy) return;
-          setSaveBusy(true);
+          if (state.saveBusy || confirmedSubmission) return;
+          confirmedSubmission = true;
           $("#confirmSelectedDeletion").disabled = true;
-          $("#bulkDeleteError").textContent = "";
-          try {
-            const result = await rpc("deleteTransactions", {entries, requestId, confirmed:true});
-            selectedTransactions.clear();
-            closeModal();
-            toast(result.count + " transactions deleted.");
-            await refresh();
-          } catch (error) {
-            $("#bulkDeleteError").textContent = error.message + " If the result is uncertain, refresh and check the sheet before starting another deletion.";
-            $("#confirmSelectedDeletion").disabled = false;
-            $("#confirmSelectedDeletion").textContent = "Retry same deletion";
-          } finally { setSaveBusy(false); updateTransactionSelection(); }
+          selectedTransactions.clear();
+          return queueChange("deleteTransactions", { entries, requestId, confirmed: true }, "Delete " + entries.length + " transactions");
         };
       }
       // Confirm one specific entry before removing it. Keep the same request ID on retry,
@@ -6745,31 +6617,13 @@
         $(".close").onclick = close;
         $("#cancelDelete").onclick = close;
         $("#cancelDelete").focus();
+        let confirmedSubmission = false;
         $("#confirmDelete").onclick = async () => {
-          if (state.saveBusy) return;
-          setSaveBusy(true);
+          if (state.saveBusy || confirmedSubmission) return;
+          confirmedSubmission = true;
           $("#confirmDelete").disabled = true;
-          $("#deleteError").textContent = "";
-          try {
-            await rpc("deleteTransaction", {
-              type: transaction.type,
-              row: transaction.row,
-              fingerprint: transaction.fingerprint,
-              requestId,
-              confirmed: true,
-            });
-            closeModal();
-            toast("Transaction deleted. Other entries are unchanged.");
-            await refresh();
-          } catch (error) {
-            $("#deleteError").textContent =
-              error.message +
-              " If the result is uncertain, refresh and check the sheet before starting a new deletion.";
-            $("#confirmDelete").disabled = false;
-            $("#confirmDelete").textContent = "Retry same deletion";
-          } finally {
-            setSaveBusy(false);
-          }
+          return queueChange("deleteTransaction", { type: transaction.type, row: transaction.row, fingerprint: transaction.fingerprint,
+            requestId, confirmed: true }, "Delete transaction: " + transaction.description);
         };
       }
       // Capture one immutable snapshot and request ID per confirmation, including unsaved review notes.
@@ -6835,35 +6689,12 @@
         $(".close").onclick = close;
         $("#cancelBulk").onclick = close;
         $("#cancelBulk").focus();
+        let confirmedSubmission = false;
         $("#confirmBulk").onclick = async () => {
-          if (state.saveBusy) return;
-          setSaveBusy(true);
+          if (state.saveBusy || confirmedSubmission) return;
+          confirmedSubmission = true;
           $("#confirmBulk").disabled = true;
-          $("#bulkError").textContent = "";
-          try {
-            const result = await rpc("bulkReview", {
-              action,
-              entries,
-              requestId,
-              confirmed: true,
-            });
-            closeModal();
-            toast(
-              deleting
-                ? result.count +
-                    " duplicate(s) deleted. One entry per group kept."
-                : "Duplicate groups marked Okay. All amounts are unchanged.",
-            );
-            await refresh();
-          } catch (error) {
-            $("#bulkError").textContent =
-              error.message +
-              " If the result is uncertain, refresh and check the sheet before starting another bulk action.";
-            $("#confirmBulk").disabled = false;
-            $("#confirmBulk").textContent = "Retry same action";
-          } finally {
-            setSaveBusy(false);
-          }
+          return queueChange("bulkReview", { action, entries, requestId, confirmed: true }, deleting ? "Delete all duplicates" : "Accept all duplicate groups");
         };
       }
       // Rebuild year labels whenever configuration loads or the view changes.
