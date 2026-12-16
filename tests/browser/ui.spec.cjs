@@ -1188,6 +1188,8 @@ test('Overview shows five recent records and three per payment method without ed
     state.month = 0; state.view = 'overview'; render();
     window.__snapshot = structuredClone(state.data);
   });
+  await expect(page.getByRole('region', { name: 'Monthly checkpoints' })).toHaveCount(0);
+  await expect(page.locator('.dashboard-hero > .overview-metrics .metric')).toHaveCount(3);
   const recent = page.locator('#recentActivity');
   await expect(recent.locator('.transaction-record')).toHaveCount(5);
   const descriptions = await recent.locator('.desc').allTextContents();
@@ -1196,6 +1198,9 @@ test('Overview shows five recent records and three per payment method without ed
   for (const method of ['Bank transfer', 'Card', 'UPI', 'Cash', 'Wallet', '']) {
     const section = page.locator('[data-recent-method]').filter({ has: page.getByRole('heading', { name: method || 'Not recorded', exact: true }) });
     await expect(section.locator('.transaction-record')).toHaveCount(3);
+    await expect(section.locator('th').filter({ hasText: /^Payment method$/ })).toHaveCount(0);
+    await expect(section.locator('[id$="-method"]')).toHaveCount(0);
+    await expect(section.locator('th').filter({ hasText: /^Payment account \/ app$/ })).toHaveCount(method === 'Cash' || !method ? 0 : 1);
     const methodIndex = ['Bank transfer', 'Card', 'UPI', 'Cash', 'Wallet', ''].indexOf(method);
     const expected = Array.from({ length: 24 }, (_, i) => i).filter(i => i % 6 === methodIndex).reverse().slice(0, 3).map(i => 'Sample activity ' + (i + 1));
     expect((await section.locator('.desc').allTextContents()).map(text => text.replace('Expense', '').trim())).toEqual(expected);

@@ -147,7 +147,7 @@ Select a saved group when adding an expense. **Dashboards → Expense groups →
 
 ### Read your dashboards
 
-**Overview** shows the selected month’s recorded income, expenses, investment contributions, and surplus/shortfall. A shortfall appears red; a surplus appears green. It shows the latest five transactions for the selected month, followed by up to three latest transactions for each payment method used that month. Custom methods and payments with no recorded method are included. These activity lists show description, date, amount, category, expense group, payment method, and account / app. To edit, delete, or select entries, open **Transactions**. Annual totals remain below the charts.
+**Overview** shows the selected month’s recorded income, expenses, investment contributions, and surplus/shortfall. A shortfall appears red; a surplus appears green. It shows the latest five transactions for the selected month, followed by up to three latest transactions for each payment method used that month. Custom methods and payments with no recorded method are included. Recent activity shows description, date, amount, category, expense group, payment method, and account / app. Each payment-method list omits the repeated method column; Cash and Not recorded also omit account / app. The Income, Expenses, and Investments summaries sit beside the surplus/shortfall card on desktop and below it on mobile. To edit, delete, or select entries, open **Transactions**. Annual totals remain below the charts.
 
 **Dashboards** contains **Expense groups**, **Spending insights**, and **Cash flow**. Expense-group totals cover all months. Spending insights and Cash flow use their month selector.
 

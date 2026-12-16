@@ -2123,7 +2123,7 @@ test("shared activity status covers initial load, chained refresh, overlap, fail
   assert.match(element("#toastContainer").innerHTML, /unexpected response/);
 });
 
-test("Kashlo checkpoints and cash-flow states reflect records without changing financial data", () => {
+test("Kashlo cash-flow states reflect records without monthly checkpoints", () => {
   const f = fixture();
   const browser = vm.createContext({
     Intl,
@@ -2142,7 +2142,7 @@ test("Kashlo checkpoints and cash-flow states reflect records without changing f
   browser.data = JSON.parse(JSON.stringify(f.context.getData()));
   vm.runInContext("state.data = data; state.month = 0", browser);
   assert.match(vm.runInContext("overview()", browser), /flow-vault shortfall/);
-  assert.match(vm.runInContext("overview()", browser), /1 \/ 3/);
+  assert.doesNotMatch(vm.runInContext("overview()", browser), /Monthly checkpoints|checkpoint-ring|REAL MOMENTUM/);
   vm.runInContext(
     `state.data.transactions.push(
     {type:"income", date:"2026-01-05", description:"Salary", amount:1000, row:2, issues:[]},
@@ -2152,7 +2152,7 @@ test("Kashlo checkpoints and cash-flow states reflect records without changing f
   );
   const before = vm.runInContext("JSON.stringify(state.data)", browser);
   assert.match(vm.runInContext("overview()", browser), /flow-vault positive/);
-  assert.match(vm.runInContext("overview()", browser), /3 \/ 3/);
+
   assert.equal(vm.runInContext("JSON.stringify(state.data)", browser), before);
   assert.match(
     vm.runInContext("transactions()", browser),
@@ -2160,7 +2160,7 @@ test("Kashlo checkpoints and cash-flow states reflect records without changing f
   );
   vm.runInContext("state.month = 1", browser);
   assert.match(vm.runInContext("overview()", browser), /flow-vault neutral/);
-  assert.match(vm.runInContext("overview()", browser), /0 \/ 3/);
+
   vm.runInContext("state.data = null", browser);
   assert.match(
     vm.runInContext("overview()", browser),

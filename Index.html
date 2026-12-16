@@ -512,6 +512,14 @@
         gap: 19px;
         margin-bottom: 18px;
       }
+      .dashboard-hero > .overview-metrics {
+        grid-template-columns: minmax(0, 1fr);
+        margin-bottom: 0;
+        gap: 10px;
+      }
+      .dashboard-hero > .overview-metrics .metric { padding: 16px 20px; }
+      .dashboard-hero > .overview-metrics .metrichead { margin-bottom: 10px; }
+      .dashboard-hero > .overview-metrics .metric small { margin-top: 6px; }
       .flow-vault {
         min-height: 268px;
         position: relative;
@@ -658,86 +666,6 @@
           opacity: 0.4;
           transform: scale(1.12);
         }
-      }
-      .momentum-card {
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 17px;
-        padding: 25px;
-      }
-      .momentum-top {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 13px;
-      }
-      .momentum-top h2 {
-        font-size: 17px;
-        font-weight: 600;
-        letter-spacing: -0.4px;
-        margin: 6px 0 0;
-      }
-      .momentum-top .eyebrow {
-        font-size: 8px;
-        color: #b3a0df;
-        margin: 0;
-      }
-      .checkpoint-ring {
-        width: 58px;
-        height: 58px;
-        padding: 4px;
-        border-radius: 50%;
-        background: conic-gradient(#b6a0f4 var(--progress), #303036 0);
-        flex-shrink: 0;
-      }
-      .checkpoint-ring span {
-        display: grid;
-        place-items: center;
-        width: 100%;
-        height: 100%;
-        border-radius: 50%;
-        background: var(--paper);
-        color: #d4c8f5;
-        font-size: 13px;
-        font-weight: 600;
-      }
-      .checkpoint-list {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-      }
-      .checkpoint {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        font-size: 11px;
-        color: #8f9994;
-      }
-      .checkpoint i {
-        width: 21px;
-        height: 21px;
-        border: 1px solid #444a45;
-        display: grid;
-        place-items: center;
-        border-radius: 50%;
-        font-style: normal;
-        font-size: 10px;
-      }
-      .checkpoint.done {
-        color: #e0e8da;
-      }
-      .checkpoint.done i {
-        color: #c8f499;
-        background: #303d26;
-        border-color: #50663a;
-      }
-      .momentum-foot {
-        border-top: 1px solid var(--line);
-        padding-top: 12px;
-        color: #8c9791;
-        font-size: 9px;
-        line-height: 1.5;
       }
       .grid {
         display: grid;
@@ -1895,22 +1823,6 @@
           width: 145px;
           height: 145px;
           opacity: 0.5;
-        }
-        .momentum-card {
-          padding: 21px;
-          gap: 18px;
-        }
-        .checkpoint-list {
-          flex-direction: row;
-          flex-wrap: wrap;
-          gap: 12px 17px;
-        }
-        .checkpoint {
-          font-size: 10px;
-        }
-        .checkpoint-ring {
-          width: 48px;
-          height: 48px;
         }
         .cards {
           grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3220,6 +3132,8 @@
         context = {},
       ) {
         const scope = context.scope || "";
+        const showPaymentMethod = context.showPaymentMethod !== false;
+        const showPaymentDetail = context.showPaymentDetail !== false;
         const detailKey = entry => (scope ? scope + "|" : "") + transactionDetailKey(entry);
         const field = (entry, name, label, value, extraClass = "") => transactionField(entry, name, label, value, extraClass, scope);
         const selectionScope = JSON.stringify([state.view, state.month, state.type, state.search, state.transactionFilters]);
@@ -3243,7 +3157,8 @@
             (!selectedTransactions.size ? 'disabled' : '') + '>Delete selected</button><button type="button" class="textlink" id="clearTransactionSelection">Clear selection</button></div>' : '') +
           '<div class="tablewrap transaction-list" tabindex="0" role="region" aria-label="' + esc(context.label || 'Transactions') + '"><table class="transaction-table" role="table"><thead><tr><th>Description</th><th>Date</th><th style="text-align:right">Amount</th><th>Category</th>' +
           (showExpenseGroup ? "<th>Expense group</th>" : "") +
-          "<th>Payment method</th><th>Payment account / app</th>" +
+          (showPaymentMethod ? "<th>Payment method</th>" : "") +
+          (showPaymentDetail ? "<th>Payment account / app</th>" : "") +
           (showNotes ? "<th>Notes</th>" : "") +
           (editable ? "<th>Actions</th>" : "") +
           '<th class="mobile-transaction-toggle">Details</th></tr></thead><tbody>' +
@@ -3292,19 +3207,19 @@
                       "transaction-group",
                     )
                   : "") +
-                field(
+                (showPaymentMethod ? field(
                   t,
                   "method",
                   "Payment method",
                   esc(visiblePaymentMethod(t) || "Not recorded"),
-                ) +
-                field(
+                ) : "") +
+                (showPaymentDetail ? field(
                   t,
                   "detail",
                   "Payment account / app",
                   esc(visiblePaymentDetail(t)),
                   visiblePaymentDetail(t) ? "" : "transaction-empty-detail",
-                ) +
+                ) : "") +
                 (showNotes
                   ? '<td role="cell" class="transaction-notes' + (t.notes ? '' : ' transaction-empty-notes') +
                     '" id="' + esc(transactionDetailId(t, "notes", scope)) + '"><span class="mobile-field-label">Notes</span><span class="transaction-note-text">' +
@@ -3355,8 +3270,8 @@
                 [
                   "category",
                   ...(showExpenseGroup ? ["group"] : []),
-                  "method",
-                  "detail",
+                  ...(showPaymentMethod ? ["method"] : []),
+                  ...(showPaymentDetail ? ["detail"] : []),
                   ...(editable ? ["actions"] : []),
                 ]
                   .map((field) => esc(transactionDetailId(t, field, scope)))
@@ -3455,15 +3370,8 @@
           "</div></nav>"
         );
       }
-      function flowHero(income, expenses, investments, status) {
+      function flowHero(income, expenses, investments, cards) {
         const balance = income - expenses - investments;
-        const hasEntries = rows().some((t) => t.date.startsWith(monthPrefix()));
-        const steps = [
-          [hasEntries, "First entry recorded"],
-          [investments > 0, "Future funded"],
-          [status === "Complete", "Month reviewed"],
-        ];
-        const completed = steps.filter(([done]) => done).length;
         const mood =
           loaded() && balance < 0
             ? "shortfall"
@@ -3486,28 +3394,7 @@
           esc(message) +
           '</span></div><div class="flow-art" aria-hidden="true"><div class="flow-orbit outer"></div><div class="flow-orbit"></div><div class="flow-coin">' +
           esc(currencySymbol()) +
-          '</div></div></section><section class="card momentum-card" aria-label="Monthly checkpoints"><div class="momentum-top"><div><div class="eyebrow">SMALL STEPS. REAL MOMENTUM.</div><h2>Your monthly checkpoints</h2></div><div class="checkpoint-ring" style="--progress:' +
-          (loaded() ? (completed / 3) * 100 : 0) +
-          '%"><span>' +
-          (loaded() ? completed + " / 3" : "—") +
-          '</span></div></div><div class="checkpoint-list">' +
-          steps
-            .map(
-              ([done, label]) =>
-                '<div class="checkpoint ' +
-                (loaded() && done ? "done" : "") +
-                '"><i aria-hidden="true">' +
-                (loaded() && done ? "✓" : "·") +
-                "</i><span>" +
-                esc(label) +
-                "</span></div>",
-            )
-            .join("") +
-          '</div><div class="momentum-foot">' +
-          (status === "Complete" && loaded()
-            ? "Month marked complete. Every detail adds up."
-            : "Your pace. Your progress. Review the month when you’re ready.") +
-          "</div></section></div>"
+          '</div></div></section>' + cards + '</div>'
         );
       }
       let celebrationVersion = 0;
@@ -3595,12 +3482,11 @@
           esc(MONTHS[state.month]) + ' ' + esc(settings()?.year || "") + '</p></div></div>' + methods.map((method, index) => {
             const scope = "overview-method-" + index, label = method || "Not recorded";
             return '<section class="card overview-activity" data-recent-method="' + esc(method) + '" aria-labelledby="' + scope + '-title"><div class="cardhead"><h3 id="' + scope + '-title">' +
-              esc(label) + '</h3></div>' + transactionTable(byMethod.get(method), 3, false, true, false, { scope, label: 'Recent transactions: ' + label }) + '</section>';
+              esc(label) + '</h3></div>' + transactionTable(byMethod.get(method), 3, false, true, false, { scope, label: 'Recent transactions: ' + label, showPaymentMethod: false, showPaymentDetail: !!method && method.toLowerCase() !== 'cash' }) + '</section>';
           }).join("") + '</section>' : "";
         // The annual totals use all loaded entries for each journal, independent of the selected month.
         return (
-          flowHero(income, expenses, investments, status) +
-          cards +
+          flowHero(income, expenses, investments, cards) +
           note +
           recent +
           methodActivity +
