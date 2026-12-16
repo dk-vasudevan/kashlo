@@ -109,10 +109,26 @@ async function navigate(page, view) {
   if (await page.locator('#mobileMenuButton').isVisible()) await page.locator('#mobileMenuButton').click();
   await page.locator(`[data-view="${view}"]`).click();
 }
+async function selectEntryDescription(page, description) {
+  // Set up saved fictional choices for tests about unrelated form behavior.
+  await page.evaluate(name => {
+    const normalize = text => text.trim().toLowerCase();
+    if (!Object.values(state.data.mappings).flat().some(item => normalize(item.description) === normalize(name))) {
+      const type = document.querySelector('#entryType').value;
+      const choice = { description: name, category: state.data.categories[type][0] };
+      state.data.mappings[type].push(choice);
+      window.__snapshot.mappings[type].push(structuredClone(choice));
+    }
+  }, description);
+  await page.locator('#entryDescriptionTrigger').click();
+  await page.locator('#choiceSearch').fill(description);
+  await page.locator('input[name="singleChoice"]').filter({ visible: true }).first().check();
+  await page.locator('#choiceApply').click();
+}
 async function fillEntry(page, description, amount) {
   await page.locator('#newButton').click();
   await page.locator('#entryDate').fill(date(15));
-  await page.locator('#entryDescription').fill(description);
+  await selectEntryDescription(page, description);
   await page.locator('#entryCategory').selectOption('Food');
   await page.locator('#entryAmount').fill(String(amount));
   await page.locator('#entryTrip').selectOption('Sample project');
@@ -134,7 +150,7 @@ test('entry dialog contains keyboard focus, closes natively, and returns focus',
   await page.locator('#newButton').click();
   const dialog = page.locator('dialog:modal');
   await expect(dialog).toHaveCount(1);
-  await expect(page.locator('#entryDescription')).toBeFocused();
+  await expect(page.locator('#entryDescriptionTrigger')).toBeFocused();
   await expect(page.locator('#entryDate')).toHaveValue('');
   // Even a script cannot focus a background button while showModal is active.
   await page.locator('#refreshButton').evaluate(node => node.focus());
@@ -151,7 +167,7 @@ test('entry dialog contains keyboard focus, closes natively, and returns focus',
 test('positive amounts are required and accessible errors clear after correction', async ({ page }) => {
   await page.locator('#newButton').click();
   await page.locator('#entryDate').fill(date(15));
-  await page.locator('#entryDescription').fill('Sample meal');
+  await selectEntryDescription(page, 'Sample meal');
   await page.locator('#entryCategory').selectOption('Food');
   await page.locator('#entryAmount').fill('0');
   await page.locator('#saveEntry').click();
@@ -507,7 +523,7 @@ test('saved amounts fill new entries, offer multiple choices and preserve manual
     ];
   });
   await page.locator('#newButton').click();
-  await page.locator('#entryDescription').fill('Sample meal');
+  await selectEntryDescription(page, 'Sample meal');
   await expect(page.locator('#entryAmount')).toHaveValue('');
   await page.locator('#entryAmount').click();
   await expect(page.locator('#amountSuggestions')).toBeVisible();
@@ -521,13 +537,13 @@ test('saved amounts fill new entries, offer multiple choices and preserve manual
   await expect(page.locator('#amountSuggestions')).toBeHidden();
   await expect(page.locator('#entryAmount')).toHaveValue('25');
   await page.locator('#entryAmount').fill('30');
-  await page.locator('#entryDescription').fill('Sample fund');
+  await selectEntryDescription(page, 'Sample fund');
   await expect(page.locator('#entryType')).toHaveValue('investment');
   await expect(page.locator('#entryAmount')).toHaveValue('30');
   await page.locator('#entryAmount').fill('');
-  await page.locator('#entryDescription').fill('Sample fund');
+  await selectEntryDescription(page, 'Sample fund');
   await expect(page.locator('#entryAmount')).toHaveValue('100');
-  await page.locator('#entryDescription').fill('Something else');
+  await selectEntryDescription(page, 'Something else');
   await expect(page.locator('#entryAmount')).toHaveValue('');
   await page.locator('#cancelEntry').click();
   await navigate(page, 'payments');
@@ -549,13 +565,13 @@ test('description defaults fill payments but preserve manually chosen payments',
       paymentMethod: 'Card', paymentDetail: 'Sample card' }];
   });
   await page.locator('#newButton').click();
-  await page.locator('#entryDescription').fill('Sample meal');
+  await selectEntryDescription(page, 'Sample meal');
   await expect(page.locator('#entryAmount')).toHaveValue('12');
   await expect(page.locator('#entryPaymentMethod')).toHaveValue('Card');
   await expect(page.locator('#entryPaymentDetail')).toHaveValue('Sample card');
   await page.locator('#entryPaymentMethod').selectOption('Cash');
-  await page.locator('#entryDescription').fill('Other sample');
-  await page.locator('#entryDescription').fill('Sample meal');
+  await selectEntryDescription(page, 'Other sample');
+  await selectEntryDescription(page, 'Sample meal');
   await expect(page.locator('#entryPaymentMethod')).toHaveValue('Cash');
 });
 
@@ -1050,9 +1066,9 @@ test('transaction form options hide optional new-entry fields and calculator res
   });
   await page.locator('#newButton').click();
   for (const id of ['tripField', 'paymentMethodField', 'paymentDetailField', 'notesField']) await expect(page.locator('#' + id)).toBeHidden();
-  for (const id of ['entryType', 'entryDate', 'entryDescription', 'entryCategory', 'entryAmount']) await expect(page.locator('#' + id)).toBeVisible();
+  for (const id of ['entryType', 'entryDate', 'entryDescriptionTrigger', 'entryCategory', 'entryAmount']) await expect(page.locator('#' + id)).toBeVisible();
   await page.locator('#entryDate').fill(date(15));
-  await page.locator('#entryDescription').fill('Sample meal');
+  await selectEntryDescription(page, 'Sample meal');
   await expect(page.locator('#entryPaymentMethod')).toHaveValue('');
   await page.locator('#entryAmount').fill('12');
   await page.locator('#openAmountCalculator').click();
@@ -1120,4 +1136,36 @@ test('investments are available through Transactions without a separate navigati
   if (await details.isVisible()) await details.click();
   await page.locator('[data-edit-type="investment"]').click();
   await expect(page.locator('#entryType')).toHaveValue('investment');
+});
+
+test('description picker retains full-word matches and requires applying a saved choice', async ({ page }) => {
+  await page.evaluate(() => state.data.mappings.expense.push({ description: 'Bus', category: 'Home' }));
+  await page.locator('#newButton').click();
+  await page.locator('#entryDate').fill(date(15));
+  await page.locator('#entryAmount').fill('81');
+  await page.locator('#entryCategory').selectOption('Home');
+  await page.locator('#saveEntry').click();
+  await expect(page.locator('#entryDescriptionTrigger')).toHaveAttribute('aria-invalid', 'true');
+  expect(await page.evaluate(() => __calls.some(call => call.method === 'addTransaction'))).toBe(false);
+  await page.locator('#entryDescriptionTrigger').click();
+  await page.locator('#choiceSearch').fill('bus');
+  await expect(page.getByRole('radio', { name: 'Bus', exact: true })).toBeVisible();
+  await page.locator('#choiceSearch').fill('No saved match');
+  await expect(page.locator('#choiceEmpty')).toBeVisible();
+  await expect(page.locator('#choiceApply')).toBeDisabled();
+  await page.locator('#choiceSearch').fill('bus');
+  await page.getByRole('radio', { name: 'Bus', exact: true }).check();
+  await page.locator('#choiceCancel').click();
+  await expect(page.locator('#entryDescription')).toHaveValue('');
+  await expect(page.locator('#entryAmount')).toHaveValue('81');
+  await expect(page.locator('#entryDescriptionTrigger')).toBeFocused();
+  await page.locator('#entryDescriptionTrigger').click();
+  await page.locator('#choiceSearch').fill('bus');
+  await page.getByRole('radio', { name: 'Bus', exact: true }).check();
+  await page.locator('#choiceApply').click();
+  await expect(page.locator('#entryDescription')).toHaveValue('Bus');
+  await expect(page.locator('#entryCategory')).toHaveValue('Home');
+  await page.locator('#saveEntry').click();
+  const call = await page.evaluate(() => __calls.find(call => call.method === 'addTransaction'));
+  expect(call.args.description).toBe('Bus');
 });

@@ -1265,9 +1265,9 @@ function assertDescriptionJournal_(book, type, name) {
 }
 
 // Share the same validation for new entries and corrections. No cells are changed here.
-function transactionValues_(book, input, recordedDescription = null, recordedGroup = "") {
-  const description = String(input.description || "").trim(),
-    amount = Number(input.amount),
+function transactionValues_(book, input, recordedDescription = null, recordedGroup = "", requireSavedDescription = false) {
+  let description = String(input.description || "").trim();
+  const amount = Number(input.amount),
     date = dateSerial_(input.date),
     notes = String(input.notes || "");
   // Require a description and enforce the configured length and amount limits.
@@ -1315,6 +1315,9 @@ function transactionValues_(book, input, recordedDescription = null, recordedGro
   // Historical labels can survive a correction/move, but must not create a second mapping.
   if (otherJournal && normalized_(recordedDescription) !== normalized_(description))
     assertDescriptionJournal_(book, input.type, description);
+  if (requireSavedDescription && !match)
+    throw new Error("Choose a saved description. Add new descriptions in Manage → Descriptions first.");
+  if (match) description = String(match[lookupColumns.description - 1]).trim();
   // Removed master choices may be retained only on the same existing transaction.
   const category = String(input.category ||
     (match && match[lookupColumns.category - 1]) ||
@@ -1461,7 +1464,7 @@ function addTransaction(input) {
       return {
         book,
         sheet: sheet_(book, input.type),
-        values: transactionValues_(book, input),
+        values: transactionValues_(book, input, null, "", true),
       };
     },
   );
