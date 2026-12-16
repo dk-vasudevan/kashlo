@@ -107,13 +107,13 @@ Closing the calendar with **×** cancels an unconfirmed choice. **Reset**, follo
 
 ### Edit or delete an entry
 
-Use **Edit** or **Delete** beside an entry on Overview, Transactions, or Investments. On a phone, tap **Details** first.
+Use **Edit** or **Delete** beside an entry in **Transactions**. On a phone, tap **Details** first.
 
 To edit several entries, tick their checkboxes and choose **Edit selected**. Check only the fields you want to change, enter their new values, then choose **Review changes → Confirm changes**. Selections on other pages are included. Payment changes replace both the method and account/app; an account/app is optional. Use **Clear payment details**, **Clear expense group**, or **Clear notes** to remove those values explicitly. Unchecked fields stay unchanged.
 
 Description and category edits require a selection from one journal. **Update Description** applies the same name to every selected entry. It starts with the existing description when all selected entries share it. Type to find a saved description from that journal, or clear the field to see all saved choices. It keeps each recorded category unless you also check **Update Category**; saved description lists are not renamed by this action. Names already saved in another journal are rejected. Expense groups apply to expenses only, and payment fields apply to expenses and investments. An amount or date change applies the same new value to every selected transaction; the preview shows the selected total before and after an amount change. Individual **Edit** buttons still edit only that transaction.
 
-To delete several entries, tick their checkboxes on Overview, Transactions, or Investments, then choose **Delete selected**. **Select this page** selects only the visible page. Selections stay when moving between pages (up to 500 entries) and reset when changing views or filters, or refreshing. Review the confirmation list before deleting; all selected entries are permanently removed from the sheet.
+To delete several entries, tick their checkboxes in **Transactions**, then choose **Delete selected**. **Select this page** selects only the visible page. Selections stay when moving between pages (up to 500 entries) and reset when changing views or filters, or refreshing. Review the confirmation list before deleting; all selected entries are permanently removed from the sheet.
 
 **Edit** opens the saved entry. Change it and save, or cancel to keep it as it is. To move an expense to Investments (or an investment to Expenses), change **Journal**, choose a category for that journal, and click **Move transaction**. Moving to Investments clears the expense group. Income entries stay in Income. **Delete** asks for confirmation; confirming removes that entry from your Google Sheet and totals.
 
@@ -147,7 +147,7 @@ Select a saved group when adding an expense. **Dashboards → Expense groups →
 
 ### Read your dashboards
 
-**Overview** shows the selected month’s recorded income, expenses, investment contributions, and surplus/shortfall. A shortfall appears red; a surplus appears green. It also shows recent activity and annual totals.
+**Overview** shows the selected month’s recorded income, expenses, investment contributions, and surplus/shortfall. A shortfall appears red; a surplus appears green. It shows the latest five transactions for the selected month, followed by up to three latest transactions for each payment method used that month. Custom methods and payments with no recorded method are included. These activity lists show description, date, amount, category, expense group, payment method, and account / app. To edit, delete, or select entries, open **Transactions**. Annual totals remain below the charts.
 
 **Dashboards** contains **Expense groups**, **Spending insights**, and **Cash flow**. Expense-group totals cover all months. Spending insights and Cash flow use their month selector.
 

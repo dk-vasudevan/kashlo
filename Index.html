@@ -752,6 +752,8 @@
         gap: 12px;
         margin-bottom: 22px;
       }
+      .overview-activity + .overview-activity { margin-top: 16px; }
+      .overview-activity .cardhead h3 { margin: 0; font-size: 16px; font-weight: 600; }
       .cardhead h2 {
         margin: 0;
         font-size: 15px;
@@ -3191,14 +3193,14 @@
       const expandedTransactions = new Set();
       const transactionDetailKey = (entry) =>
         entry.type + ":" + entry.row + ":" + entry.fingerprint;
-      const transactionDetailId = (entry, field) =>
-        "transaction-" + entry.type + "-" + entry.row + "-" + field;
-      function transactionField(entry, field, label, value, extraClass = "") {
+      const transactionDetailId = (entry, field, scope = "") =>
+        (scope ? scope + "-" : "") + "transaction-" + entry.type + "-" + entry.row + "-" + field;
+      function transactionField(entry, field, label, value, extraClass = "", scope = "") {
         return (
           '<td role="cell" class="transaction-secondary ' +
           extraClass +
           '" id="' +
-          esc(transactionDetailId(entry, field)) +
+          esc(transactionDetailId(entry, field, scope)) +
           '"><span class="mobile-field-label">' +
           esc(label) +
           "</span>" +
@@ -3207,15 +3209,19 @@
         );
       }
       // Render supplied records as an escaped table, with at most 100 entries by default.
-      // Callers choose filtering and ordering. Overview shows six recent entries.
-      // Enable per-row editing and deletion in Overview, Transactions, and Investments only.
+      // Callers choose filtering and ordering. Overview uses read-only, scoped lists.
+      // Transactions enables editing and selection controls.
       function transactionTable(
         arr,
         limit = 100,
         editable = false,
         showExpenseGroup = true,
         showNotes = false,
+        context = {},
       ) {
+        const scope = context.scope || "";
+        const detailKey = entry => (scope ? scope + "|" : "") + transactionDetailKey(entry);
+        const field = (entry, name, label, value, extraClass = "") => transactionField(entry, name, label, value, extraClass, scope);
         const selectionScope = JSON.stringify([state.view, state.month, state.type, state.search, state.transactionFilters]);
         if (transactionSelectionScope !== selectionScope) {
           selectedTransactions.clear();
@@ -3235,7 +3241,7 @@
             selectedTransactions.size + ' selected</span><button type="button" class="button outline" id="editSelectedTransactions" ' +
             (!selectedTransactions.size ? 'disabled' : '') + '>Edit selected</button><button type="button" class="button danger" id="deleteSelectedTransactions" ' +
             (!selectedTransactions.size ? 'disabled' : '') + '>Delete selected</button><button type="button" class="textlink" id="clearTransactionSelection">Clear selection</button></div>' : '') +
-          '<div class="tablewrap transaction-list"><table class="transaction-table" role="table"><thead><tr><th>Description</th><th>Date</th><th style="text-align:right">Amount</th><th>Category</th>' +
+          '<div class="tablewrap transaction-list" tabindex="0" role="region" aria-label="' + esc(context.label || 'Transactions') + '"><table class="transaction-table" role="table"><thead><tr><th>Description</th><th>Date</th><th style="text-align:right">Amount</th><th>Category</th>' +
           (showExpenseGroup ? "<th>Expense group</th>" : "") +
           "<th>Payment method</th><th>Payment account / app</th>" +
           (showNotes ? "<th>Notes</th>" : "") +
@@ -3246,11 +3252,11 @@
             .map(
               (t) =>
                 '<tr role="row" class="transaction-record' +
-                (expandedTransactions.has(transactionDetailKey(t))
+                (expandedTransactions.has(detailKey(t))
                   ? " details-open"
                   : "") +
                 '" data-transaction-key="' +
-                esc(t.type + ":" + t.row) +
+                esc((scope ? scope + "|" : "") + t.type + ":" + t.row) +
                 '"><td role="cell" class="desc">' +
                 (editable ? '<input type="checkbox" class="transaction-select" data-select-type="' + esc(t.type) +
                   '" data-select-row="' + t.row + '" aria-label="' + esc('Select ' + (t.description || 'transaction') + ', ' + dateLabel(t.date) + ', ' + money(t.amount)) + '"' +
@@ -3269,7 +3275,7 @@
                 '</td><td role="cell" class="amount" style="text-align:right">' +
                 money(t.amount) +
                 "</td>" +
-                transactionField(
+                field(
                   t,
                   "category",
                   "Category",
@@ -3278,7 +3284,7 @@
                     "</span>",
                 ) +
                 (showExpenseGroup
-                  ? transactionField(
+                  ? field(
                       t,
                       "group",
                       "Expense group",
@@ -3286,13 +3292,13 @@
                       "transaction-group",
                     )
                   : "") +
-                transactionField(
+                field(
                   t,
                   "method",
                   "Payment method",
                   esc(visiblePaymentMethod(t) || "Not recorded"),
                 ) +
-                transactionField(
+                field(
                   t,
                   "detail",
                   "Payment account / app",
@@ -3301,12 +3307,12 @@
                 ) +
                 (showNotes
                   ? '<td role="cell" class="transaction-notes' + (t.notes ? '' : ' transaction-empty-notes') +
-                    '" id="' + esc(transactionDetailId(t, "notes")) + '"><span class="mobile-field-label">Notes</span><span class="transaction-note-text">' +
+                    '" id="' + esc(transactionDetailId(t, "notes", scope)) + '"><span class="mobile-field-label">Notes</span><span class="transaction-note-text">' +
                     esc(t.notes || "—") + '</span></td>'
                   : "") +
                 (editable
                   ? '<td role="cell" class="transaction-secondary transaction-action-cell" id="' +
-                    esc(transactionDetailId(t, "actions")) +
+                    esc(transactionDetailId(t, "actions", scope)) +
                     '"><div class="transaction-actions"><button type="button" class="button light edit-transaction" data-edit-type="' +
                     esc(t.type) +
                     '" data-edit-row="' +
@@ -3341,10 +3347,10 @@
                 esc(t.type) +
                 '" data-details-row="' +
                 t.row +
-                '" aria-label="Details for ' +
+                '" data-details-scope="' + esc(scope) + '" aria-label="Details for ' +
                 esc(t.description || "transaction") +
                 '" aria-expanded="' +
-                expandedTransactions.has(transactionDetailKey(t)) +
+                expandedTransactions.has(detailKey(t)) +
                 '" aria-controls="' +
                 [
                   "category",
@@ -3353,10 +3359,10 @@
                   "detail",
                   ...(editable ? ["actions"] : []),
                 ]
-                  .map((field) => esc(transactionDetailId(t, field)))
+                  .map((field) => esc(transactionDetailId(t, field, scope)))
                   .join(" ") +
                 '">' +
-                (expandedTransactions.has(transactionDetailKey(t))
+                (expandedTransactions.has(detailKey(t))
                   ? "Less details"
                   : "Details") +
                 '<span aria-hidden="true">⌄</span></button></td></tr>',
@@ -3574,15 +3580,30 @@
           .filter((t) => t.date.startsWith(monthPrefix()))
           .sort((a, b) => b.date.localeCompare(a.date) || b.row - a.row);
         const recent =
-          '<div class="card"><div class="cardhead"><div><h2>Recent activity</h2><p>Small details. The complete picture.</p></div><button class="textlink" data-nav="transactions">View all transactions ↗</button></div>' +
-          transactionTable(latest, 6, true) +
-          "</div>";
+          '<section class="card overview-activity" id="recentActivity" aria-labelledby="recentActivityTitle"><div class="cardhead"><div><h2 id="recentActivityTitle">Recent activity</h2><p>Latest 5 transactions · ' +
+          esc(MONTHS[state.month]) + ' ' + esc(settings()?.year || "") + '</p></div><button class="textlink" data-nav="transactions">View all transactions ↗</button></div>' +
+          transactionTable(latest.slice(0, 5), 5, false, true, false, { scope: "overview-recent", label: "Latest five transactions" }) + '</section>';
+        const byMethod = new Map();
+        latest.forEach(entry => {
+          const method = visiblePaymentMethod(entry);
+          if (!byMethod.has(method)) byMethod.set(method, []);
+          if (byMethod.get(method).length < 3) byMethod.get(method).push(entry);
+        });
+        const methods = [...new Set([...paymentMethods().filter(method => byMethod.has(method)), ...byMethod.keys()])];
+        const methodActivity = methods.length ?
+          '<section class="overview-method-activity" aria-labelledby="methodActivityTitle" style="margin-top:23px"><div class="cardhead"><div><h2 id="methodActivityTitle">Recent by payment method</h2><p>Latest 3 transactions per method · ' +
+          esc(MONTHS[state.month]) + ' ' + esc(settings()?.year || "") + '</p></div></div>' + methods.map((method, index) => {
+            const scope = "overview-method-" + index, label = method || "Not recorded";
+            return '<section class="card overview-activity" data-recent-method="' + esc(method) + '" aria-labelledby="' + scope + '-title"><div class="cardhead"><h3 id="' + scope + '-title">' +
+              esc(label) + '</h3></div>' + transactionTable(byMethod.get(method), 3, false, true, false, { scope, label: 'Recent transactions: ' + label }) + '</section>';
+          }).join("") + '</section>' : "";
         // The annual totals use all loaded entries for each journal, independent of the selected month.
         return (
           flowHero(income, expenses, investments, status) +
           cards +
           note +
           recent +
+          methodActivity +
           '<div class="grid" style="margin-top:23px">' +
           trend +
           categories +
@@ -5573,7 +5594,7 @@
                 item.row === Number(button.dataset.detailsRow),
             );
             if (!entry) return;
-            const key = transactionDetailKey(entry),
+            const key = (button.dataset.detailsScope ? button.dataset.detailsScope + "|" : "") + transactionDetailKey(entry),
               opening = !expandedTransactions.has(key);
             if (opening) expandedTransactions.add(key);
             else expandedTransactions.delete(key);
@@ -5827,7 +5848,7 @@
               data.transactions.map(transactionDetailKey),
             );
             for (const key of expandedTransactions)
-              if (!currentKeys.has(key)) expandedTransactions.delete(key);
+              if (!currentKeys.has(key.includes("|") ? key.slice(key.indexOf("|") + 1) : key)) expandedTransactions.delete(key);
           }
           if (options.incremental === true && sameWorkspace) {
             for (const [key, selected] of selectedTransactions) {

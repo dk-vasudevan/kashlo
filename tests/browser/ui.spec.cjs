@@ -1169,3 +1169,56 @@ test('description picker retains full-word matches and requires applying a saved
   const call = await page.evaluate(() => __calls.find(call => call.method === 'addTransaction'));
   expect(call.args.description).toBe('Bus');
 });
+
+test('Overview shows five recent records and three per payment method without editing controls', async ({ page }) => {
+  await page.evaluate(() => {
+    const methods = ['Bank transfer', 'Card', 'UPI', 'Cash', 'Wallet', ''];
+    state.data.config.paymentMethods = methods.filter(Boolean);
+    state.data.paymentOptions.Wallet = ['Sample wallet'];
+    state.data.transactions = Array.from({ length: 24 }, (_, i) => ({
+      ...state.data.transactions[0], row: i + 2, fingerprint: 'overview-fictional-' + i,
+      description: 'Sample activity ' + (i + 1), amount: i + 1,
+      date: state.data.config.year + '-01-' + String(i + 1).padStart(2, '0'),
+      paymentMethod: methods[i % methods.length],
+      paymentDetail: methods[i % methods.length] === 'Card' ? 'Sample card' : '',
+      trip: i % 2 ? 'Sample project' : '',
+    }));
+    state.data.transactions.push({ ...state.data.transactions[0], row: 99,
+      description: 'Sample outside month', date: state.data.config.year + '-02-01' });
+    state.month = 0; state.view = 'overview'; render();
+    window.__snapshot = structuredClone(state.data);
+  });
+  const recent = page.locator('#recentActivity');
+  await expect(recent.locator('.transaction-record')).toHaveCount(5);
+  const descriptions = await recent.locator('.desc').allTextContents();
+  expect(descriptions.map(text => text.replace('Expense', '').trim())).toEqual([24, 23, 22, 21, 20].map(n => 'Sample activity ' + n));
+  await expect(page.locator('[data-recent-method]')).toHaveCount(6);
+  for (const method of ['Bank transfer', 'Card', 'UPI', 'Cash', 'Wallet', '']) {
+    const section = page.locator('[data-recent-method]').filter({ has: page.getByRole('heading', { name: method || 'Not recorded', exact: true }) });
+    await expect(section.locator('.transaction-record')).toHaveCount(3);
+    const methodIndex = ['Bank transfer', 'Card', 'UPI', 'Cash', 'Wallet', ''].indexOf(method);
+    const expected = Array.from({ length: 24 }, (_, i) => i).filter(i => i % 6 === methodIndex).reverse().slice(0, 3).map(i => 'Sample activity ' + (i + 1));
+    expect((await section.locator('.desc').allTextContents()).map(text => text.replace('Expense', '').trim())).toEqual(expected);
+  }
+  await expect(page.locator('#content [data-edit-row], #content [data-delete-row], #content [data-select-row], #selectPageTransactions, #editSelectedTransactions, #deleteSelectedTransactions')).toHaveCount(0);
+  await expect(page.locator('#content')).not.toContainText('Sample outside month');
+  const structure = await page.locator('#content').evaluate(content => {
+    const ids = [...content.querySelectorAll('[id]')].map(node => node.id);
+    return { unique: ids.length === new Set(ids).size,
+      controlsResolve: [...content.querySelectorAll('[data-details-row]')].every(button =>
+        button.getAttribute('aria-controls').split(' ').every(id => button.closest('tr').contains(document.getElementById(id)))) };
+  });
+  expect(structure).toEqual({ unique: true, controlsResolve: true });
+  const first = recent.locator('[data-details-row]').first();
+  if (await first.isVisible()) {
+    await first.click();
+    await expect(first).toHaveAttribute('aria-expanded', 'true');
+    const repeated = page.locator('[data-recent-method] [data-details-row="25"]');
+    await expect(repeated).toHaveAttribute('aria-expanded', 'false');
+    await page.evaluate(() => refresh({ incremental: true }));
+    await expect(first).toHaveAttribute('aria-expanded', 'true');
+    await expect(repeated).toHaveAttribute('aria-expanded', 'false');
+  }
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: test.info().outputPath('overview-activity.png'), fullPage: true, style: '#activityContainer { visibility: hidden; }' });
+});

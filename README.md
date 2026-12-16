@@ -22,7 +22,7 @@ No programming, code copying, or software installation is needed for first-time 
 
 | Page                   | Use it to                                                                                                |
 | ---------------------- | -------------------------------------------------------------------------------------------------------- |
-| **Overview**           | See income, spending, investments, surplus/shortfall, and recent activity.                               |
+| **Overview**           | See totals, the latest five transactions, and the latest three per payment method.                               |
 | **Transactions**       | Find expenses, income, and investments using search, dates, category, payment method, and expense group. |
 | **Dashboards**         | Explore expense groups, spending insights, and cash flow.                                                |
 | **Review**             | Check possible duplicates and mark each month complete.                                                  |

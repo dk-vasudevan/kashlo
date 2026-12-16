@@ -1186,7 +1186,7 @@ test("new transactions require an explicitly selected date before any cells are 
   assert.match(browserSource, /id="entryDate" type="date" required/);
 });
 
-test("Overview and Transactions edit and delete the selected journal row with confirmation and cancel", async () => {
+test("Transactions edit and delete the selected journal row with confirmation and cancel", async () => {
   const f = fixture(),
     c = f.config.layout.journal;
   // All journals deliberately share row 2, so a row number alone cannot identify an entry.
@@ -1283,7 +1283,7 @@ test("Overview and Transactions edit and delete the selected journal row with co
   vm.runInContext(browserSource, browser);
   await new Promise((resolve) => setImmediate(resolve));
   for (const [view, type] of [
-    ["overview", "expense"],
+    ["transactions", "expense"],
     ["transactions", "income"],
     ["transactions", "investment"],
   ]) {
@@ -1336,7 +1336,7 @@ test("Overview and Transactions edit and delete the selected journal row with co
   assert.equal(element("#modalContainer").innerHTML, "");
   await vm.runInContext("refresh()", browser);
   for (const [view, type] of [
-    ["overview", "expense"],
+    ["transactions", "expense"],
     ["transactions", "income"],
     ["transactions", "investment"],
   ]) {
@@ -1898,7 +1898,7 @@ test("payment UI manages optional accounts/apps without losing transaction field
     assert.doesNotMatch(element("#content").innerHTML, /Google Pay/);
     assert.match(
       element("#content").innerHTML,
-      /id="transaction-[^"]+-method"><span class="mobile-field-label">Payment method<\/span>UPI<\/td><td[^>]+id="transaction-[^"]+-detail"><span class="mobile-field-label">Payment account \/ app<\/span><\/td>/,
+      /id="(?:overview-[^"]+-)?transaction-[^"]+-method"><span class="mobile-field-label">Payment method<\/span>UPI<\/td><td[^>]+id="(?:overview-[^"]+-)?transaction-[^"]+-detail"><span class="mobile-field-label">Payment account \/ app<\/span><\/td>/,
     );
   }
   browser.entry = JSON.parse(JSON.stringify(f.context.getData().transactions.find(t => t.amount === 135)));
@@ -4644,7 +4644,7 @@ test("pagination clamps after fewer results and keeps filtered investment totals
   assert.match(b.html, /<th>Expense group<\/th>/);
 });
 
-test("expense group records paginate while Overview keeps its six recent entries", async () => {
+test("expense group records paginate while Overview shows five recent entries and three per method", async () => {
   const f = await paginationBrowser(),
     b = f.browser;
   vm.runInContext(
@@ -4654,7 +4654,9 @@ test("expense group records paginate while Overview keeps its six recent entries
   assert.equal(tableKeys(b.grouped).length, 25);
   assert.match(b.grouped, /Page 1 of 7/);
   vm.runInContext('state.view="overview";var overviewHtml=overview();', b);
-  assert.equal(tableKeys(b.overviewHtml).length, 6);
+  assert.equal(tableKeys(b.overviewHtml).filter(key => key.startsWith("overview-recent|")).length, 5);
+  assert.equal(tableKeys(b.overviewHtml).filter(key => key.startsWith("overview-method-0|")).length, 3);
+  assert.doesNotMatch(b.overviewHtml, /data-edit-row|data-delete-row|data-select-row|id="selectPageTransactions"|<th>Actions/);
   assert.doesNotMatch(b.overviewHtml, /aria-label="Transaction pages"/);
 });
 
