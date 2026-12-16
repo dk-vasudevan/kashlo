@@ -4457,37 +4457,50 @@
           filter();
         };
       }
+      const automaticRepeatPresets = [
+        ["weeks:1", "Weekly"], ["weeks:2", "Every two weeks"], ["weeks:4", "Every four weeks"],
+        ["months:1", "Monthly"], ["months:2", "Every two months"], ["months:3", "Quarterly"], ["months:12", "Yearly"],
+      ];
+      function automaticRepeatLabel(entry) {
+        const every = entry.repeatEvery ?? 1, unit = entry.repeatUnit || "months";
+        return automaticRepeatPresets.find(([value]) => value === unit + ":" + every)?.[1] || "Every " + every + " " + unit;
+      }
       function automaticManager() {
         const entries = state.data?.automaticEntries || [];
         return (state.data?.automaticErrors || []).map(error => '<p class="notice warning">' + esc(error) + '</p>').join("") +
-          '<div class="cardhead automatic-heading"><h2>Monthly entries</h2><button type="button" class="button" id="addAutomaticEntry" aria-haspopup="dialog">+ Add monthly entry</button></div><p id="automaticListError" class="formerror" role="alert"></p>' +
-          (!entries.length ? '<p>No monthly entries yet.</p>' : '') + '<div class="automatic-entry-list">' + entries.map((entry, index) =>
+          '<div class="cardhead automatic-heading"><h2>Automatic entries</h2><button type="button" class="button" id="addAutomaticEntry" aria-haspopup="dialog">+ Add automatic entry</button></div><p id="automaticListError" class="formerror" role="alert"></p>' +
+          (!entries.length ? '<p>No automatic entries yet.</p>' : '') + '<div class="automatic-entry-list">' + entries.map((entry, index) =>
             '<article class="card automatic-entry-card" aria-labelledby="automaticEntryTitle-' + index + '"><div><h3 id="automaticEntryTitle-' + index + '">' + esc(entry.description) + ' · ' + esc(money(entry.amount)) + '</h3><p>' +
-            esc(entry.type + " · " + entry.category + " · from " + dateLabel(entry.firstDate)) + '</p><p>' + (entry.active ? 'Active' : 'Paused') +
+            esc(entry.type + " · " + entry.category + " · " + automaticRepeatLabel(entry) + " · from " + dateLabel(entry.firstDate)) + '</p><p>' + (entry.active ? 'Active' : 'Paused') +
             '</p></div><footer class="reviewactions"><button type="button" class="button outline" data-auto-edit="' + index + '">Edit</button><button type="button" class="button outline" data-auto-action="' +
             (entry.active ? "pause" : "resume") + '" data-auto-index="' + index + '">' + (entry.active ? "Pause" : "Resume") +
             '</button><button type="button" class="button outline" data-auto-action="remove" data-auto-index="' + index + '">Remove schedule</button></footer></article>').join('') + '</div>';
       }
       function automaticFormMarkup() {
         return (
-          '<form id="automaticForm" aria-label="Monthly automatic entry"><input id="automaticId" type="hidden"><div class="formgrid">' +
+          '<form id="automaticForm" aria-label="Automatic entry"><input id="automaticId" type="hidden"><div class="formgrid">' +
           '<div class="field"><label for="automaticType">Journal</label><select id="automaticType">' + selectOptions(["expense","income","investment"], "expense") + '</select></div>' +
           searchableChoice("automaticDescription", "Description") +
           '<div class="field"><label for="automaticAmount">Amount</label><input id="automaticAmount" type="number" inputmode="decimal" min="0.01" step="0.01" max="' + settings().limits.maximumAmount + '" required></div>' +
           searchableChoice("automaticCategory", "Category") +
-          '<div class="field"><label for="automaticFirstDate">First due date</label><input id="automaticFirstDate" type="date" min="' + settings().year + '-01-01" max="' + settings().year + '-12-31" required><small>Repeats on this day each month.</small></div>' +
+          '<div class="field"><label for="automaticFirstDate">First due date</label><input id="automaticFirstDate" type="date" aria-describedby="automaticDateHelp" min="' + settings().year + '-01-01" max="' + settings().year + '-12-31" required><small id="automaticDateHelp">The first due date anchors the repeat schedule.</small></div>' +
+          '<div class="field"><label for="automaticFrequency">Repeat</label><select id="automaticFrequency" aria-describedby="automaticRepeatHelp">' +
+          automaticRepeatPresets.map(([value, label]) => '<option value="' + value + '"' + (value === 'months:1' ? ' selected' : '') + '>' + label + '</option>').join('') +
+          '<option value="custom">Custom interval</option></select><small id="automaticRepeatHelp">Every four weeks is 28 days; monthly follows the calendar date.</small></div>' +
+          '<div class="field" id="automaticIntervalField" hidden><label for="automaticRepeatEvery">Repeat every</label><input id="automaticRepeatEvery" type="number" inputmode="numeric" min="1" max="120" step="1" value="1" disabled></div>' +
+          '<div class="field" id="automaticUnitField" hidden><label for="automaticRepeatUnit">Interval unit</label><select id="automaticRepeatUnit" disabled><option value="weeks">Weeks</option><option value="months">Months</option></select></div>' +
           '<div class="field" id="automaticGroupField"><label for="automaticGroup">Expense group (optional)</label><select id="automaticGroup"><option value="">No group</option>' + selectOptions(availableGroups(), "") + '</select></div>' +
           '<div class="field" id="automaticMethodField"><label for="automaticMethod">Payment method (optional)</label><select id="automaticMethod"><option value="">Not recorded</option>' + selectOptions(paymentMethods(), "") + '</select></div>' +
           '<div class="field" id="automaticDetailField"><label for="automaticDetail">Account / app (optional)</label><select id="automaticDetail"></select></div>' +
           '<div class="field full"><label for="automaticNotes">Notes (optional)</label><textarea id="automaticNotes" maxlength="' + settings().limits.noteLength + '"></textarea></div></div>' +
-          '<p class="formerror" id="automaticError" role="alert"></p><div class="modal-footer"><button type="button" class="button outline" id="automaticCancel">Cancel</button><button class="button" id="automaticSave">Save monthly entry</button></div></form>'
+          '<p class="formerror" id="automaticError" role="alert"></p><div class="modal-footer"><button type="button" class="button outline" id="automaticCancel">Cancel</button><button class="button" id="automaticSave">Save automatic entry</button></div></form>'
         );
       }
       function saveAutomaticRequest(payload, button, automaticRequests, closeForm = false) {
         if (state.saveBusy || button.disabled) return;
         button.disabled = true;
         if (!automaticRequests.has(button)) automaticRequests.set(button, { ...payload, requestId: id() });
-        return queueChange("saveAutomaticEntry", automaticRequests.get(button), "Monthly entry: " + (payload.description || payload.action), { close: closeForm });
+        return queueChange("saveAutomaticEntry", automaticRequests.get(button), "Automatic entry: " + (payload.description || payload.action), { close: closeForm });
       }
 
       function bindAutomaticManager() {
@@ -4505,12 +4518,20 @@
       function openAutomaticEntry(entry = null) {
         if (state.saveBusy) return;
         showModalContent('<dialog class="modal" aria-labelledby="automaticTitle"><div class="modal-head"><h2 id="automaticTitle">' +
-          (entry ? 'Edit monthly entry' : 'Add monthly entry') + '</h2><button type="button" class="close" aria-label="Close dialog">×</button></div>' +
-          '<div class="notice">Monthly entries are recorded when you open or refresh Kashlo. Choose a first due date; missed months are added too. Days beyond the end of a month use its last day. Each added transaction appears in Review.</div>' +
+          (entry ? 'Edit automatic entry' : 'Add automatic entry') + '</h2><button type="button" class="close" aria-label="Close dialog">×</button></div>' +
+          '<div class="notice">Automatic entries are recorded when you open or refresh Kashlo. Choose a first due date and repeat interval. Past due dates are added too, within this workbook year. Monthly intervals use the last day of shorter months when needed. Each added transaction appears in Review.</div>' +
           automaticFormMarkup() + '</dialog>');
         const close = () => { if (!state.saveBusy) closeModal(); };
         $(".close").onclick = $("#automaticCancel").onclick = close;
         const automaticRequests = new Map();
+        const syncFrequency = () => {
+          const custom = $("#automaticFrequency").value === "custom";
+          $("#automaticIntervalField").hidden = $("#automaticUnitField").hidden = !custom;
+          $("#automaticRepeatEvery").disabled = $("#automaticRepeatUnit").disabled = !custom;
+          $("#automaticRepeatEvery").required = custom;
+        };
+        $("#automaticFrequency").onchange = syncFrequency;
+        syncFrequency();
         const fillDetails = () => {
           const method = $("#automaticMethod").value;
           $("#automaticDetail").innerHTML = '<option value="">Not recorded</option>' +
@@ -4553,6 +4574,12 @@
           $("#automaticAmount").value = entry.amount;
           $("#automaticCategory").value = entry.category;
           $("#automaticFirstDate").value = entry.firstDate;
+          const repeatEvery = entry.repeatEvery ?? 1, repeatUnit = entry.repeatUnit || "months";
+          const preset = repeatUnit + ":" + repeatEvery;
+          $("#automaticFrequency").value = automaticRepeatPresets.some(([value]) => value === preset) ? preset : "custom";
+          $("#automaticRepeatEvery").value = repeatEvery;
+          $("#automaticRepeatUnit").value = repeatUnit;
+          syncFrequency();
           if (entry.trip && !availableGroups().includes(entry.trip))
             $("#automaticGroup").innerHTML += selectOptions([entry.trip], entry.trip);
           $("#automaticGroup").value = entry.trip || "";
@@ -4578,10 +4605,15 @@
               return;
             }
           }
+          const custom = $("#automaticFrequency").value === "custom";
+          const [repeatUnit, repeatEvery] = custom
+            ? [$("#automaticRepeatUnit").value, Number($("#automaticRepeatEvery").value)]
+            : $("#automaticFrequency").value.split(":");
           automaticSubmitted = true;
           return saveAutomaticRequest({ action: "save", id: $("#automaticId").value || undefined, type: $("#automaticType").value,
             description: $("#automaticDescription").value, amount: $("#automaticAmount").value,
             category: $("#automaticCategory").value, firstDate: $("#automaticFirstDate").value,
+            repeatUnit, repeatEvery: Number(repeatEvery),
             trip: $("#automaticGroup").value, paymentMethod: $("#automaticMethod").value,
             paymentDetail: $("#automaticDetail").value, notes: $("#automaticNotes").value }, $("#automaticSave"), automaticRequests, true);
         };

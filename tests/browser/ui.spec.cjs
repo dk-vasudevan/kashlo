@@ -657,6 +657,49 @@ test('Automatic entries opens with existing schedules and missing dates', async 
   await expect(page.locator('#automaticFirstDate')).toHaveValue(date(23));
 });
 
+test('automatic schedules offer repeat presets and preserve custom intervals when edited', async ({ page }) => {
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="automatic"]').click();
+  await page.getByRole('button', { name: 'Add automatic entry' }).click();
+  await expect(page.locator('#automaticFrequency')).toHaveValue('months:1');
+  for (const preset of ['weeks:1', 'weeks:2', 'weeks:4', 'months:1', 'months:2', 'months:3', 'months:12']) {
+    await page.locator('#automaticFrequency').selectOption(preset);
+    await expect(page.locator('#automaticRepeatEvery')).toBeDisabled();
+    await expect(page.locator('#automaticIntervalField')).toBeHidden();
+  }
+  await page.locator('#automaticDescriptionTrigger').click();
+  await page.getByRole('radio', { name: 'Sample meal', exact: true }).check();
+  await page.locator('#choiceApply').click();
+  await page.locator('#automaticAmount').fill('25');
+  await page.locator('#automaticFirstDate').fill(date(1));
+  await page.locator('#automaticFrequency').selectOption('custom');
+  await page.locator('#automaticRepeatEvery').fill('0');
+  await page.locator('#automaticSave').click();
+  expect(await page.evaluate(() => __calls.some(call => call.method === 'saveAutomaticEntry'))).toBe(false);
+  await page.locator('#automaticRepeatEvery').fill('5');
+  await page.locator('#automaticRepeatUnit').selectOption('weeks');
+  await page.locator('#automaticNotes').fill('Sample five-week schedule');
+  await page.locator('#automaticDescriptionTrigger').click();
+  await page.locator('#choiceCancel').click();
+  await expect(page.locator('#automaticRepeatEvery')).toHaveValue('5');
+  await page.locator('#automaticSave').click();
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
+  await expect(page.locator('.automatic-entry-card')).toContainText('Every 5 weeks');
+  const call = await page.evaluate(() => __calls.find(call => call.method === 'saveAutomaticEntry'));
+  expect(call.args).toMatchObject({ repeatEvery: 5, repeatUnit: 'weeks', firstDate: date(1), amount: '25' });
+  await page.locator('[data-auto-edit]').click();
+  await expect(page.locator('#automaticFrequency')).toHaveValue('custom');
+  await expect(page.locator('#automaticRepeatEvery')).toHaveValue('5');
+  await expect(page.locator('#automaticRepeatUnit')).toHaveValue('weeks');
+  await expect(page.locator('#automaticNotes')).toHaveValue('Sample five-week schedule');
+  await page.screenshot({ path: test.info().outputPath('automatic-repeat.png'), style: '#activityContainer { visibility: hidden; }' });
+  await page.locator('#automaticFrequency').selectOption('months:3');
+  await page.locator('#automaticSave').click();
+  await expect(page.locator('.automatic-entry-card')).toContainText('Quarterly');
+  const calls = await page.evaluate(() => __calls.filter(call => call.method === 'saveAutomaticEntry'));
+  expect(calls[1].args).toMatchObject({ repeatEvery: 3, repeatUnit: 'months' });
+});
+
 test('Manage search and Edit remain interactive after repeated dialog dismissal and refresh', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await navigate(page, 'payments');

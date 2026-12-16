@@ -2950,7 +2950,7 @@ function storeDescriptionDefaults_(book, type, description, defaults) {
 }
 
 
-// Monthly schedules and permanent occurrence receipts belong to this workbook.
+// Recurring schedules and permanent occurrence receipts belong to this workbook.
 // Receipts survive transaction deletion and ordinary retry-receipt cleanup.
 function automaticDate_(value, zone) {
   const date = typeof value === "string" ? value.trim() : dateString_(value, zone);
@@ -2960,25 +2960,34 @@ function automaticDate_(value, zone) {
 function automaticEntries_(book) {
   const sheet = book.getSheetByName(workspaceConfig_().automaticEntriesSheet);
   if (!sheet || sheet.getLastRow() < 2) return [];
-  return sheet.getRange(2, 1, sheet.getLastRow() - 1, 12).getValues().flatMap((row, index) => {
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.min(14, sheet.getMaxColumns())).getValues().flatMap((row, index) => {
     if (!row[0]) return [];
     return [{ id: String(row[0]), type: String(row[1]), description: String(row[2]), amount: Number(row[3]),
       category: String(row[4]), firstDate: automaticDate_(row[5], book.getSpreadsheetTimeZone()), paymentMethod: String(row[6] || ""),
       paymentDetail: String(row[7] || ""), trip: String(row[8] || ""), notes: String(row[9] || ""),
-      active: row[10] === "Yes", deleted: row[11] === "Yes", storageRow: index + 2 }];
+      active: row[10] === "Yes", deleted: row[11] === "Yes",
+      repeatEvery: row[12] === undefined || row[12] === "" ? 1 : Number(row[12]),
+      repeatUnit: String(row[13] || "months"), storageRow: index + 2 }];
   });
 }
 function automaticStorage_(book, name, headers) {
   let sheet = book.getSheetByName(name);
   if (!sheet) {
     sheet = book.insertSheet(name);
+    if (sheet.getMaxColumns() < headers.length)
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), headers.length - sheet.getMaxColumns());
     headers.forEach((header, index) => literal_(sheet.getRange(1, index + 1), header));
   }
   return sheet;
 }
 function saveAutomaticEntry(input) {
   return withWorkspaceWrite_(input, plan => {
-    const sheet = automaticStorage_(plan.book, workspaceConfig_().automaticEntriesSheet, ["Schedule ID", "Journal", "Description", "Amount", "Category", "First due date", "Payment method", "Account / app", "Expense group", "Notes", "Active", "Removed"]);
+    const sheet = automaticStorage_(plan.book, workspaceConfig_().automaticEntriesSheet, ["Schedule ID", "Journal", "Description", "Amount", "Category", "First due date", "Payment method", "Account / app", "Expense group", "Notes", "Active", "Removed", "Repeat every", "Repeat unit"]);
+    if (sheet.getMaxColumns() < 14) sheet.insertColumnsAfter(sheet.getMaxColumns(), 14 - sheet.getMaxColumns());
+    const headers = sheet.getRange(1, 13, 1, 2).getValues()[0];
+    ["Repeat every", "Repeat unit"].forEach((header, index) => {
+      if (!headers[index]) literal_(sheet.getRange(1, 13 + index), header);
+    });
     const row = plan.existing?.storageRow || sheet.getLastRow() + 1;
     if (row > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), row - sheet.getMaxRows());
     // A partial schedule edit must never leave a mixed configuration active.
@@ -2987,11 +2996,14 @@ function saveAutomaticEntry(input) {
     const record = plan.record;
     const values = [record.id, record.type, record.description, record.amount, record.category, record.firstDate,
       record.paymentMethod || "", record.paymentDetail || "", record.trip || "", record.notes || "",
-      record.active ? "Yes" : "No", record.deleted ? "Yes" : "No"];
+      record.active ? "Yes" : "No", record.deleted ? "Yes" : "No", record.repeatEvery, record.repeatUnit];
     values.forEach((value, index) => {
-      if (index === 3) sheet.getRange(row, index + 1).setValue(value);
+      if (index === 10) return;
+      if (index === 3 || index === 12) sheet.getRange(row, index + 1).setValue(value);
       else literal_(sheet.getRange(row, index + 1), value);
     });
+    SpreadsheetApp.flush();
+    literal_(sheet.getRange(row, 11), record.active ? "Yes" : "No");
     return { ok: true };
   }, () => {
     const book = book_(), existing = input.id && automaticEntries_(book).find(record => record.id === input.id && !record.deleted);
@@ -3005,7 +3017,8 @@ function saveAutomaticEntry(input) {
       throw new Error("Choose a journal.");
     const values = transactionValues_(book, { ...input, date: input.firstDate });
     if (!values.match) throw new Error("Choose an existing description.");
-    const record = { id: existing?.id || input.requestId, active: existing ? existing.active : true,
+    const recurrence = automaticRecurrence_(input.repeatEvery ?? existing?.repeatEvery, input.repeatUnit ?? existing?.repeatUnit);
+    const record = { id: existing?.id || input.requestId, active: existing ? existing.active : true, ...recurrence,
       type: input.type, description: values.description, amount: values.amount,
       category: values.category, trip: values.trip || "", notes: values.notes,
       paymentMethod: values.paymentMethod, paymentDetail: values.paymentDetail,
@@ -3013,12 +3026,32 @@ function saveAutomaticEntry(input) {
     return { book, existing, record };
   });
 }
-function automaticDueDates_(firstDate, today, year) {
-  const day = Number(firstDate.slice(8, 10)), dates = [];
-  for (let month = Number(firstDate.slice(5, 7)); month <= 12; month++) {
-    const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
-    const date = year + "-" + String(month).padStart(2, "0") + "-" + String(Math.min(day, last)).padStart(2, "0");
-    if (date >= firstDate && date <= today) dates.push(date);
+// Legacy schedules without these two columns repeat monthly.
+function automaticRecurrence_(repeatEvery = 1, repeatUnit = "months") {
+  const interval = Number(repeatEvery);
+  if (!["weeks", "months"].includes(repeatUnit) || !Number.isInteger(interval) || interval < 1 || interval > 120)
+    throw new Error("Choose a repeat interval from 1 to 120 weeks or months.");
+  return { repeatEvery: interval, repeatUnit };
+}
+function automaticDueDates_(firstDate, today, year, repeatEvery = 1, repeatUnit = "months") {
+  const recurrence = automaticRecurrence_(repeatEvery, repeatUnit), dates = [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(firstDate) || Number(firstDate.slice(0, 4)) !== year) return dates;
+  const month = Number(firstDate.slice(5, 7)) - 1, day = Number(firstDate.slice(8, 10));
+  const start = new Date(Date.UTC(year, month, day));
+  if (start.toISOString().slice(0, 10) !== firstDate) return dates;
+  for (let occurrence = 0; ; occurrence++) {
+    let due;
+    if (recurrence.repeatUnit === "weeks") {
+      due = new Date(start.getTime() + occurrence * recurrence.repeatEvery * 7 * 86400000);
+    } else {
+      const target = month + occurrence * recurrence.repeatEvery;
+      if (target > 11) break;
+      const last = new Date(Date.UTC(year, target + 1, 0)).getUTCDate();
+      due = new Date(Date.UTC(year, target, Math.min(day, last)));
+    }
+    const date = due.toISOString().slice(0, 10);
+    if (due.getUTCFullYear() !== year || date > today) break;
+    dates.push(date);
   }
   return dates;
 }
@@ -3031,7 +3064,14 @@ function processAutomaticEntries_(book) {
   const today = automaticToday_(book);
   const sheet = automaticStorage_(book, workspaceConfig_().automaticRunsSheet, ["Occurrence", "Status", "Scheduled date"]);
   const runs = new Map(sheet.getLastRow() < 2 ? [] :
-    sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues().map(row => [String(row[0]), String(row[1])]));
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues().map(row => {
+      let key = String(row[0]);
+      const date = automaticDate_(row[2], book.getSpreadsheetTimeZone());
+      // Resolve old month receipts to their exact scheduled date without rewriting history.
+      if (/:\d{4}-\d{2}$/.test(key) && date && key.endsWith(":" + date.slice(0, 7)))
+        key = key.slice(0, -7) + date;
+      return [key, String(row[1])];
+    }));
   const errors = [];
   let remaining = 24;
   for (const schedule of schedules) {
@@ -3040,10 +3080,14 @@ function processAutomaticEntries_(book) {
       errors.push(schedule.description + ": choose a valid first due date in Manage → Automatic entries.");
       continue;
     }
-    for (const date of automaticDueDates_(schedule.firstDate, today, workspaceConfig_().year)) {
-      const key = schedule.id + ":" + date.slice(0, 7);
-      if (runs.has(key)) {
-        if (runs.get(key) !== "Added") errors.push(schedule.description + " · " + date + ": result uncertain. Check the journal before adding manually.");
+    let dates;
+    try { dates = automaticDueDates_(schedule.firstDate, today, workspaceConfig_().year, schedule.repeatEvery, schedule.repeatUnit); }
+    catch (error) { errors.push(schedule.description + ": " + error.message); continue; }
+    for (const date of dates) {
+      const key = schedule.id + ":" + date;
+      const receipt = runs.get(key) || runs.get(schedule.id + ":" + date.slice(0, 7));
+      if (receipt) {
+        if (receipt !== "Added") errors.push(schedule.description + " · " + date + ": result uncertain. Check the journal before adding manually.");
         continue;
       }
       if (remaining-- <= 0) {

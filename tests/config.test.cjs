@@ -7318,6 +7318,117 @@ test("automatic dates handle leap years and future dates", () => {
   assert.equal(api.automaticDueDates_("2026-12-23", "2026-12-03", 2026).length, 0);
 });
 
+test("automatic recurrence distinguishes calendar months from exact weeks and stops at year end", () => {
+  const api = fixture().context;
+  const due = (...args) => Array.from(api.automaticDueDates_(...args));
+  assert.deepEqual(due("2026-01-31", "2026-05-31", 2026, 2, "months"), ["2026-01-31", "2026-03-31", "2026-05-31"]);
+  assert.deepEqual(due("2026-01-31", "2026-12-31", 2026, 3, "months"), ["2026-01-31", "2026-04-30", "2026-07-31", "2026-10-31"]);
+  assert.deepEqual(due("2028-02-29", "2029-12-31", 2028, 12, "months"), ["2028-02-29"]);
+  assert.deepEqual(due("2026-01-01", "2026-03-01", 2026, 4, "weeks"), ["2026-01-01", "2026-01-29", "2026-02-26"]);
+  assert.deepEqual(due("2026-03-01", "2026-03-22", 2026, 1, "weeks"), ["2026-03-01", "2026-03-08", "2026-03-15", "2026-03-22"]);
+  assert.deepEqual(due("2026-12-28", "2027-02-01", 2026, 1, "weeks"), ["2026-12-28"]);
+  assert.deepEqual(due("2026-01-31", "2026-12-31", 2026, 5, "months"), ["2026-01-31", "2026-06-30", "2026-11-30"]);
+  assert.deepEqual(due("2026-04-01", "2026-03-31", 2026, 1, "weeks"), []);
+});
+
+test("automatic recurrence validation rejects invalid inputs before storing a schedule", () => {
+  const f = fixture(), api = f.context;
+  const data = api.getData();
+  const input = { action: "save", type: "expense", description: data.mappings.expense[0].description,
+    category: "Food", amount: 19, firstDate: "2026-12-23" };
+  for (const repeatEvery of [0, -1, 1.5, 121, "", "invalid"]) {
+    assert.throws(() => api.saveAutomaticEntry({ ...input, repeatEvery, repeatUnit: "weeks", requestId: crypto.randomUUID() }), /repeat interval/);
+  }
+  assert.throws(() => api.saveAutomaticEntry({ ...input, repeatEvery: 1, repeatUnit: "days", requestId: crypto.randomUUID() }), /repeat interval/);
+  assert.equal(api.automaticEntries_(f.book).length, 0);
+});
+
+test("weekly occurrences share a month without collisions and never replay after deletion", () => {
+  const f = fixture(), api = f.context;
+  const data = api.getData(), description = data.mappings.expense[0].description;
+  api.automaticToday_ = () => "2026-01-29";
+  const requestId = crypto.randomUUID();
+  api.saveAutomaticEntry({ action: "save", type: "expense", description, category: "Food", amount: 19,
+    firstDate: "2026-01-01", repeatEvery: 4, repeatUnit: "weeks", requestId });
+  let entries = api.getData().transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:"));
+  assert.deepEqual(Array.from(entries, entry => entry.date), ["2026-01-01", "2026-01-29"]);
+  assert.ok(entries.every(entry => entry.issues.includes("Automatic entry awaiting review")));
+  const receipts = f.sheets[f.config.automaticRunsSheet].getRange(2, 1, 2, 3).getValues();
+  assert.deepEqual(receipts.map(row => row[0]), [requestId + ":2026-01-01", requestId + ":2026-01-29"]);
+  api.deleteTransaction({ type: entries[0].type, row: entries[0].row, fingerprint: entries[0].fingerprint,
+    confirmed: true, requestId: crypto.randomUUID() });
+  entries = api.getData().transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:"));
+  assert.deepEqual(Array.from(entries, entry => entry.date), ["2026-01-29"]);
+  api.saveAutomaticEntry({ action: "pause", id: requestId, requestId: crypto.randomUUID() });
+  assert.equal(api.automaticEntries_(f.book)[0].repeatEvery, 4);
+  assert.equal(api.automaticEntries_(f.book)[0].repeatUnit, "weeks");
+});
+
+test("legacy monthly schedules and receipts remain valid when recurrence columns are added", () => {
+  const f = fixture(), api = f.context;
+  const data = api.getData(), description = data.mappings.expense[0].description;
+  const id = crypto.randomUUID();
+  api.automaticToday_ = () => "2026-01-31";
+  api.saveAutomaticEntry({ action: "save", type: "expense", description, category: "Food", amount: 19,
+    firstDate: "2026-01-31", requestId: id });
+  api.getData();
+  const schedules = f.sheets[f.config.automaticEntriesSheet];
+  schedules.cells.forEach(row => row.splice(12)); // Original 12-column workbook.
+  const runs = f.sheets[f.config.automaticRunsSheet];
+  runs.cells[1][0] = id + ":2026-01"; // Original monthly receipt key.
+  runs.cells[1][2] = new Date("2026-01-30T18:30:00Z");
+  assert.equal(api.automaticEntries_(f.book)[0].repeatEvery, 1);
+  assert.equal(api.automaticEntries_(f.book)[0].repeatUnit, "months");
+  assert.equal(api.getData().transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")).length, 1);
+  api.saveAutomaticEntry({ action: "save", id, type: "expense", description, category: "Food", amount: 19,
+    firstDate: "2026-01-31", repeatEvery: 1, repeatUnit: "weeks", requestId: crypto.randomUUID() });
+  assert.equal(schedules.getMaxColumns(), 14);
+  assert.deepEqual(schedules.cells[0].slice(12), ["Repeat every", "Repeat unit"]);
+  api.automaticToday_ = () => "2026-02-07";
+  assert.deepEqual(Array.from(api.getData().transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")), entry => entry.date), ["2026-01-31", "2026-02-07"]);
+});
+
+test("weekly backlog remains bounded and resumes without duplicated occurrences", () => {
+  const f = fixture(), api = f.context;
+  const data = api.getData();
+  api.automaticToday_ = () => "2026-12-31";
+  api.saveAutomaticEntry({ action: "save", type: "expense", description: data.mappings.expense[0].description,
+    category: "Food", amount: 19, firstDate: "2026-01-01", repeatEvery: 1, repeatUnit: "weeks", requestId: crypto.randomUUID() });
+  let dataAfter = api.getData();
+  assert.equal(dataAfter.transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")).length, 24);
+  assert.match(dataAfter.automaticErrors.join(" "), /More automatic entries/);
+  api.getData();
+  dataAfter = api.getData();
+  const dates = Array.from(dataAfter.transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")), entry => entry.date);
+  assert.equal(dates.length, 53);
+  assert.equal(new Set(dates).size, 53);
+  assert.equal(dataAfter.automaticErrors.length, 0);
+});
+
+test("interrupted recurrence edits stay inactive and malformed stored intervals do not generate entries", () => {
+  const f = fixture(), api = f.context;
+  const data = api.getData(), id = crypto.randomUUID();
+  const input = { action: "save", type: "expense", description: data.mappings.expense[0].description,
+    category: "Food", amount: 19, firstDate: "2026-12-23" };
+  api.saveAutomaticEntry({ ...input, requestId: id });
+  const literal = api.literal_;
+  api.literal_ = (range, value) => {
+    if (value === "weeks") throw new Error("Sample interrupted schedule write");
+    return literal(range, value);
+  };
+  assert.throws(() => api.saveAutomaticEntry({ ...input, id, repeatEvery: 4, repeatUnit: "weeks", requestId: crypto.randomUUID() }), /interrupted/);
+  api.literal_ = literal;
+  api.automaticToday_ = () => "2026-12-31";
+  assert.equal(api.automaticEntries_(f.book)[0].active, false);
+  assert.equal(api.getData().transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")).length, 0);
+  const sheet = f.sheets[f.config.automaticEntriesSheet];
+  sheet.getRange(2, 11).setValue("Yes");
+  sheet.getRange(2, 13).setValue(0);
+  const result = api.getData();
+  assert.match(result.automaticErrors.join(" "), /repeat interval/);
+  assert.equal(result.transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")).length, 0);
+});
+
 test("automatic partial writes remain blocked and expose an uncertain result on refresh", () => {
   const f = fixture(), api = f.context;
   api.getData();
