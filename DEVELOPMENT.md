@@ -202,3 +202,8 @@ New-entry description selection searches saved mappings across journals, retaini
 ## Overview activity lists
 
 Overview uses the selected month and descending transaction date/row order to show five recent transactions, then three per visible recorded payment method. Only methods with matching records are shown, including custom methods and the Not recorded group. The same record may appear in both summaries. Activity tables disable selection and edit/delete controls. Per-method tables omit the method column; Cash and Not recorded omit account/app too, including the associated disclosure targets. Overview summary cards replace the former monthly checkpoints. Scoped cell IDs, disclosure state, and row keys keep repeated records independent during incremental refreshes; scoped expansion keys retain fingerprint validation.
+
+
+## Desktop sidebar
+
+The desktop sidebar can collapse to an 80px icon rail using the same navigation buttons, current-page state, sheet link, and profile control. Button labels and titles remain available when visible text is hidden. The toggle is keyboard accessible and exposes its expanded state. A non-sensitive localStorage boolean remembers the preference; unavailable or blocked storage falls back to an expanded sidebar. Collapse styles apply only above the mobile breakpoint, so the existing mobile drawer retains its text, focus handling, and popover behavior.

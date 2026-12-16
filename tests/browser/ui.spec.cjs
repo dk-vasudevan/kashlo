@@ -1227,3 +1227,48 @@ test('Overview shows five recent records and three per payment method without ed
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: test.info().outputPath('overview-activity.png'), fullPage: true, style: '#activityContainer { visibility: hidden; }' });
 });
+
+
+test('desktop sidebar collapses to named icons, persists, and leaves the mobile drawer usable', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const toggle = page.locator('#sidebarToggle');
+  const initialMain = await page.locator('#mainWorkspace').boundingBox();
+  await expect(toggle).toHaveAccessibleName('Collapse sidebar');
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toHaveAccessibleName('Expand sidebar');
+  expect((await page.locator('#mainWorkspace').boundingBox()).x).toBeLessThan(initialMain.x);
+  await expect(page.locator('.nav-text').first()).toBeHidden();
+  for (const [view, name] of [['overview', 'Overview'], ['transactions', 'Transactions'], ['dashboards', 'Dashboards'], ['review', 'Review'], ['payments', 'Manage']]) {
+    const link = page.locator(`[data-view="${view}"]`);
+    await expect(link).toHaveAccessibleName(name);
+    await expect(link).toHaveAttribute('title', name);
+    await expect(link).toBeVisible();
+  }
+  await expect(page.locator('#sheetLink')).toHaveAccessibleName('Open Google Sheet');
+  await expect(page.locator('#sheetLink .sheet-icon')).toBeVisible();
+  await expect(page.locator('#profileButton')).toBeVisible();
+  await page.locator('[data-view="transactions"]').click();
+  await expect(page.locator('[data-view="transactions"]')).toHaveAttribute('aria-current', 'page');
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.app')).toHaveClass('app sidebar-collapsed');
+  await page.screenshot({ path: test.info().outputPath('collapsed-sidebar.png'), style: '#activityContainer { visibility: hidden; }' });
+  await page.setViewportSize({ width: 390, height: 700 });
+  await expect(toggle).toBeHidden();
+  await page.locator('#mobileMenuButton').click();
+  await expect(page.locator('.nav-text').first()).toBeVisible();
+  await page.locator('[data-view="payments"]').click();
+  await expect(page.locator('#mobileMenuButton')).toHaveAttribute('aria-expanded', 'false');
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect((await page.locator('.sidebar').boundingBox()).width).toBe(80);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('.nav-text').first()).toBeVisible();
+  await expect(page.locator('#sheetLink .sheet-icon')).toBeHidden();
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+});
