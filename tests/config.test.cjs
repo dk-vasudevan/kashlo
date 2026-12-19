@@ -7810,7 +7810,8 @@ function gmailFixture() {
     list: (_, args) => { calls.push(args); return { messages: messages.map(m => ({ id: m.id })) }; },
     get: (_, id) => messages.find(m => m.id === id)
   } } };
-  api.ScriptApp = { newTrigger: name => {
+  api.ScriptApp = { AuthMode: { FULL: 'FULL' }, AuthorizationStatus: { REQUIRED: 'REQUIRED', NOT_REQUIRED: 'NOT_REQUIRED' },
+    getAuthorizationInfo: () => ({ getAuthorizationStatus: () => 'NOT_REQUIRED', getAuthorizationUrl: () => null }), newTrigger: name => {
     const builder = { timeBased: () => builder, atHour: hour => { assert.equal(hour, 1); return builder; }, nearMinute: minute => { assert.equal(minute, 0); return builder; },
       everyDays: days => { assert.equal(days, 1); return builder; }, inTimezone: zone => { assert.equal(zone, 'Asia/Kolkata'); return builder; },
       create: () => { const t = { getUniqueId: () => 'new-fictional-trigger', getHandlerFunction: () => name }; triggers.push(t); return t; } }; return builder;
@@ -8008,4 +8009,45 @@ test('Gmail authentication checks unfold legitimate headers without combining di
   email.payload.headers[1].value = 'mx.google.com; dmarc=fail header.from=example.test';
   email.payload.headers.push({ name: 'Authentication-Results', value: 'untrusted.test; dmarc=pass header.from=example.test' });
   assert.match(f.api.gmailParse_(email).issue, /authenticated/);
+});
+
+
+test('Missing Gmail scheduling consent fails before the retry receipt and can be corrected using the same request', () => {
+  const f = gmailFixture(), api = f.api, key = 'permission_retry_fictional', before = f.properties['kashlo:workspace:v1'];
+  const input = { requestId: key, workspaceRevision: 1, version: 1, enabled: true, startDate: '2026-11-01', sources: [f.source] };
+  api.ScriptApp.getAuthorizationInfo = (mode, scopes) => {
+    assert.equal(mode, 'FULL'); assert.ok(scopes.includes('https://www.googleapis.com/auth/script.scriptapp'));
+    return { getAuthorizationStatus: () => 'REQUIRED', getAuthorizationUrl: () => 'https://script.google.com/oauth/fictional' };
+  };
+  assert.equal(api.getGmailAuthorization().required, true);
+  assert.throws(() => api.saveGmailImports(input), /scheduled-task permissions/);
+  assert.equal(f.properties['request:' + key], undefined);
+  assert.equal(f.properties['kashlo:workspace:v1'], before);
+  assert.equal(f.triggers.length, 0);
+  api.ScriptApp.getAuthorizationInfo = () => ({ getAuthorizationStatus: () => 'NOT_REQUIRED' });
+  api.saveGmailImports(input);
+  assert.equal(f.triggers.length, 1);
+  assert.equal(api.gmailSettings_().version, 2);
+});
+test('A scheduling API permission error also stays outside the write receipt', () => {
+  const f = gmailFixture(); f.api.ScriptApp.getProjectTriggers = () => { throw new Error('Missing scheduling scope'); };
+  const input = { requestId: 'permission_api_fictional', workspaceRevision: 1, version: 1, enabled: true, startDate: '2026-11-01', sources: [f.source] };
+  assert.throws(() => f.api.saveGmailImports(input), /Nothing was saved/);
+  assert.equal(f.properties['request:' + input.requestId], undefined);
+  assert.equal(f.triggers.length, 0);
+});
+test('Saving disabled alert sources needs neither Gmail nor scheduling consent', () => {
+  const f = gmailFixture(), record = JSON.parse(f.properties['kashlo:workspace:v1']); delete record.gmailImports;
+  f.properties['kashlo:workspace:v1'] = JSON.stringify(record);
+  delete f.api.ScriptApp; delete f.api.Gmail;
+  f.api.saveGmailImports({ requestId: 'permission_disabled_fictional', workspaceRevision: 1, version: 0, enabled: false, startDate: '2026-11-01', sources: [f.source] });
+  assert.equal(f.api.gmailSettings_().enabled, false);
+  assert.equal(f.api.gmailSettings_().sources.length, 1);
+});
+test('Disabling imports remains effective after scheduling permission was revoked', () => {
+  const f = gmailFixture(); f.api.ScriptApp.getProjectTriggers = () => { throw new Error('Revoked'); };
+  f.api.saveGmailImports({ requestId: 'permission_revoke_fictional', workspaceRevision: 1, version: 1, enabled: false, startDate: '2026-11-01', sources: [f.source] });
+  assert.equal(f.api.gmailSettings_().enabled, false);
+  f.api.scheduledGmailImport({ triggerUid: 'fictional-trigger' });
+  assert.equal(f.calls.length, 0);
 });

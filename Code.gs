@@ -3281,8 +3281,16 @@ function saveGmailImports(input) {
       throw error;
     }
     // Only our own obsolete triggers are removed; other project schedules stay intact.
-    ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === "scheduledGmailImport" && t.getUniqueId() !== settings.triggerId)
-      .forEach(t => ScriptApp.deleteTrigger(t));
+    if (plan.enabled || previous?.triggerId) {
+      try {
+        ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === "scheduledGmailImport" && t.getUniqueId() !== settings.triggerId)
+          .forEach(t => ScriptApp.deleteTrigger(t));
+      } catch (error) {
+        // Saved disabled settings stop old handlers even if consent was revoked.
+        // The next authorized enable cleans up any remaining obsolete triggers.
+        if (plan.enabled) throw error;
+      }
+    }
     return { ok: true };
   }, () => {
     const old = gmailSettings_(), sources = input.sources;
@@ -3304,9 +3312,29 @@ function saveGmailImports(input) {
     });
     dateSerial_(input.startDate);
     if (input.enabled && !checked.length) throw new Error("Add an alert source first.");
-    if (input.enabled) gmailIdentity_();
+    if (input.enabled) {
+      requireGmailAuthorization_();
+      gmailIdentity_();
+      // Verify the same scheduling scope newTrigger requires before writing a
+      // Started receipt, so a denied permission does not poison a retry.
+      try { ScriptApp.getProjectTriggers(); }
+      catch (error) { throw new Error("Allow scheduled-task permission for Gmail imports, then retry. Open Manage → Gmail imports → Authorize Gmail imports. Nothing was saved."); }
+    }
     return { enabled: input.enabled, sources: checked, startDate: input.startDate };
   });
+}
+// Read-only permission discovery also works when the scheduling scope was denied.
+function getGmailAuthorization() {
+  authorize_();
+  const info = ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL, [
+    "https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/script.scriptapp"
+  ]);
+  const required = info.getAuthorizationStatus() === ScriptApp.AuthorizationStatus.REQUIRED;
+  return { required, url: required ? info.getAuthorizationUrl() : "" };
+}
+function requireGmailAuthorization_() {
+  if (getGmailAuthorization().required)
+    throw new Error("Gmail imports need Gmail and scheduled-task permissions. Open Manage → Gmail imports → Authorize Gmail imports, grant both permissions, then retry. Nothing was saved.");
 }
 // Run from the editor when Google needs renewed consent; no imports or triggers are created.
 function authorizeGmailImports() {

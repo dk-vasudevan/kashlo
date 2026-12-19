@@ -2816,7 +2816,7 @@
       }
       function submittedChangeValue(value) {
         if (Array.isArray(value)) return value.map(entry => entry && typeof entry === "object"
-          ? (entry.type || "Transaction") + " · row " + entry.row : String(entry)).join("; ");
+          ? (entry.row !== undefined ? (entry.type || "Transaction") + " · row " + entry.row : submittedChangeValue(entry)) : String(entry)).join("; ");
         if (value && typeof value === "object") return Object.entries(value)
           .filter(([key]) => key !== "fingerprint").map(([key, item]) => key + ": " + submittedChangeValue(item)).join("; ");
         return String(value ?? "—");
@@ -2959,7 +2959,7 @@
           args = { ...args, workspaceRevision: args.workspaceRevision ?? state.data?.workspaceRevision };
         beginActivity();
         let releaseMutation;
-        if (!["getData", "getWorkspaceSettings", "getSubmissionStatus"].includes(name)) {
+        if (!["getData", "getWorkspaceSettings", "getSubmissionStatus", "getGmailAuthorization"].includes(name)) {
           const previous = mutationCompletion;
           let finish;
           const current = new Promise(resolve => { finish = resolve; });
@@ -2982,6 +2982,7 @@
             else if (name === "saveWorkspaceSettings")
               runner.saveWorkspaceSettings(args);
             else if (name === "saveTransactionFormOptions") runner.saveTransactionFormOptions(args);
+            else if (name === "getGmailAuthorization") runner.getGmailAuthorization();
             else if (name === "saveGmailImports") runner.saveGmailImports(args);
             else if (name === "scanGmailImports") runner.scanGmailImports(args);
             else if (name === "dismissGmailIssue") runner.dismissGmailIssue(args);
@@ -4402,11 +4403,35 @@
             ' aria-describedby="formOptionHelp_' + key + '"><div><label for="formOption_' + key + '">' + label + '</label><p id="formOptionHelp_' + key + '">' + help + '</p></div></div>').join('') +
           '<div class="modal-footer"><button class="button" id="saveTransactionFormOptions"' + (!loaded() ? ' disabled' : '') + '>Save options</button></div></form></div>';
       }
+      function gmailPermissionMarkup(prefix) {
+        return '<p id="' + prefix + 'PermissionStatus" role="status"></p><div class="reviewactions"><a class="button outline" id="' +
+          prefix + 'Authorize" target="_blank" rel="noopener noreferrer" hidden>Authorize Gmail imports ↗</a><button type="button" class="textlink" id="' +
+          prefix + 'CheckPermissions">Check permissions</button></div>';
+      }
+      async function checkGmailPermissions(prefix = 'gmail') {
+        const status = $("#" + prefix + "PermissionStatus"), link = $("#" + prefix + "Authorize");
+        if (!status || !link) return false;
+        status.textContent = 'Checking Gmail and scheduled-task permissions…';
+        link.hidden = true; link.removeAttribute('href');
+        try {
+          const authorization = await rpc('getGmailAuthorization');
+          if (!status.isConnected) return false;
+          if (!authorization.required) { status.textContent = 'Gmail and scheduled-task permissions are ready.'; return true; }
+          status.textContent = 'Allow Gmail and scheduled-task permissions, then return here and check permissions again. Your form stays unchanged; nothing has been saved.';
+          if (/^https:\/\/(?:accounts|script)\.google\.com\//.test(authorization.url || '')) {
+            link.href = authorization.url; link.hidden = false;
+          } else status.textContent += ' In Apps Script, run authorizeGmailImports to open Google’s permission screen.';
+        } catch (error) {
+          if (status.isConnected) status.textContent = 'Could not check permissions. In Apps Script, run authorizeGmailImports, then return here and retry.';
+        }
+        return false;
+      }
       function gmailManager() {
         const config = state.data?.gmailImports || { sources: [] };
         return '<section class="card"><div class="cardhead"><div><h2>Gmail imports</h2><p>Read transaction alerts from your own Gmail account. Imports appear in Review.</p></div><button class="button" id="addGmailSource">Add alert source</button></div>' +
           '<p>Choose which saved account/app each alert belongs to. A UPI bank alert often cannot identify the app used. Only confirmed card and UPI debit formats can be added automatically; other formats need correction in Review.</p>' +
           '<p>Gmail access is read-only. Kashlo does not send, delete or mark emails as read. Full email bodies are not stored in the workbook.</p>' +
+          gmailPermissionMarkup('gmail') +
           '<form id="gmailSettings" aria-label="Gmail import settings"><div class="formgrid"><div class="field"><label for="gmailStart">Import alerts received from</label><input id="gmailStart" type="date" required value="' + esc(config.startDate || settings()?.defaultDate) + '"></div>' +
           '<div class="form-option"><input type="checkbox" id="gmailEnabled"' + (config.enabled ? ' checked' : '') + '><label for="gmailEnabled">Enable daily imports around 1 AM</label></div></div>' +
           '<p>Uses your profile time zone. Google may run the scan about 15 minutes before or after 1 AM. Saving enabled settings requires Gmail and trigger permissions.</p>' +
@@ -4433,16 +4458,21 @@
           '<div class="field"><label for="gmailLast4">Last four digits</label><input id="gmailLast4" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required autocomplete="off"><small>Account/card suffix shown in the alert. Never enter the full number.</small></div>' +
           '<div class="field"><label for="gmailChannel">Alert type</label><select id="gmailChannel">' + selectOptions(['card','upi','bank'], 'card') + '</select></div></div>' +
           '<p>Bank formats vary. Unsupported alerts go to Review without changing your totals. One alert source can map to one saved account/app.</p>' +
-          '<div class="modal-footer"><button type="button" class="button outline" id="cancelGmailSource">Cancel</button><button class="button">Add source</button></div></form></dialog>');
+          gmailPermissionMarkup('gmailSource') + '<div class="modal-footer"><button type="button" class="button outline" id="cancelGmailSource">Cancel</button><button class="button" id="saveGmailSource">Add source</button></div></form></dialog>');
         const close = () => closeModal();
         $(".close").onclick = close; $("#cancelGmailSource").onclick = close;
         const populate = () => { $("#gmailDetail").innerHTML = selectOptions(state.data.paymentOptions[$("#gmailMethod").value] || [], ''); };
         $("#gmailMethod").onchange = populate; populate();
-        $("#gmailSourceForm").onsubmit = event => {
+        $("#gmailSourceCheckPermissions").onclick = () => checkGmailPermissions("gmailSource");
+        $("#gmailSourceForm").onsubmit = async event => {
           event.preventDefault();
           if (!event.target.reportValidity()) return;
           const source = { method: $("#gmailMethod").value, detail: $("#gmailDetail").value,
             sender: $("#gmailSender").value, last4: $("#gmailLast4").value, channel: $("#gmailChannel").value };
+          const button = $("#saveGmailSource");
+          if (button.disabled) return;
+          button.disabled = true;
+          if (payload.enabled && !(await checkGmailPermissions('gmailSource'))) { button.disabled = false; return; }
           return queueChange('saveGmailImports', { ...payload, sources: [...payload.sources, source] }, 'Save Gmail alert source');
         };
       }
@@ -5552,11 +5582,16 @@
         });
         if (state.view === "payments" && state.manageSection === "gmail") {
           $("#addGmailSource").onclick = openGmailSource;
-          $("#gmailSettings").onsubmit = event => {
+          $("#gmailCheckPermissions").onclick = () => checkGmailPermissions();
+          void checkGmailPermissions();
+          $("#gmailSettings").onsubmit = async event => {
             event.preventDefault();
             if (!event.target.reportValidity()) return;
-            $("#saveGmailSettings").disabled = true;
-            return queueChange('saveGmailImports', gmailSettingsPayload(), 'Save Gmail import settings', { close: false });
+            const button = $("#saveGmailSettings"), payload = gmailSettingsPayload();
+            if (button.disabled) return;
+            button.disabled = true;
+            if (payload.enabled && !(await checkGmailPermissions())) { button.disabled = false; return; }
+            return queueChange('saveGmailImports', payload, 'Save Gmail import settings', { close: false });
           };
           $("#scanGmail").onclick = () => {
             $("#scanGmail").disabled = true;

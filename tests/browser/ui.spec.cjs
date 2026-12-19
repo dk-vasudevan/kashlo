@@ -38,12 +38,14 @@ async function openApp(page) {
     window.__saveMode = 'success';
     window.__receipts = {};
     window.__receiptState = 'notStarted';
+    window.__gmailAuthorization = { required: false, url: '' };
     const runner = (success, failure) => new Proxy({}, {
       get(_, method) {
         if (method === 'withSuccessHandler') return handler => runner(handler, failure);
         if (method === 'withFailureHandler') return handler => runner(success, handler);
         return args => {
           window.__calls.push({ method, args });
+          if (method === 'getGmailAuthorization') return queueMicrotask(() => success(structuredClone(window.__gmailAuthorization)));
           if (method === 'getWorkspaceSettings') return queueMicrotask(() => success(structuredClone(window.__snapshot.profile || {
             setupRequired: false, revision: 1, ownerName: 'Sample User', ownerEmail: 'sample@example.test',
             workspaceLabel: 'Sample workspace', workbook: 'sample-workbook-for-tests', currency: 'USD', locale: 'en-US', timeZone: 'UTC',
@@ -1526,4 +1528,38 @@ test('Removing the last Gmail source disables future scheduled imports', async (
   await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'saveGmailImports').length)).toBe(1);
   const call = await page.evaluate(() => __calls.find(c => c.method === 'saveGmailImports'));
   expect(call.args).toMatchObject({ enabled: false, sources: [], version: 2 });
+});
+
+
+test('Gmail denied scheduling permission preserves the source draft and offers explicit authorization', async ({ page }) => {
+  await page.evaluate(() => { __gmailAuthorization = { required: true, url: 'https://script.google.com/oauth/fictional' }; });
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="gmail"]').click();
+  await expect(page.locator('#gmailAuthorize')).toBeVisible();
+  await expect(page.locator('#gmailAuthorize')).toHaveAttribute('href', 'https://script.google.com/oauth/fictional');
+  await page.locator('#gmailEnabled').check();
+  await page.locator('#addGmailSource').click();
+  await page.locator('#gmailSender').fill('alerts@example.test');
+  await page.locator('#gmailLast4').fill('4321');
+  await page.locator('#saveGmailSource').click();
+  await expect(page.locator('#gmailSourceAuthorize')).toBeVisible();
+  await expect(page.locator('#gmailSender')).toHaveValue('alerts@example.test');
+  await expect(page.locator('#gmailLast4')).toHaveValue('4321');
+  await expect(page.locator('#saveGmailSource')).toBeEnabled();
+  expect(await page.evaluate(() => __calls.filter(c => c.method === 'saveGmailImports').length)).toBe(0);
+  await page.evaluate(() => { __gmailAuthorization = { required: false, url: '' }; });
+  await page.locator('#gmailSourceCheckPermissions').click();
+  await expect(page.locator('#gmailSourcePermissionStatus')).toContainText('permissions are ready');
+  await page.locator('#saveGmailSource').click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'saveGmailImports').length)).toBe(1);
+});
+
+test('Gmail authorization accepts only Google URLs and never opens a consent flow automatically', async ({ page }) => {
+  await page.evaluate(() => { __gmailAuthorization = { required: true, url: 'javascript:alert(1)' }; });
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="gmail"]').click();
+  await expect(page.locator('#gmailPermissionStatus')).toContainText('authorizeGmailImports');
+  await expect(page.locator('#gmailAuthorize')).toBeHidden();
+  expect(await page.locator('#gmailAuthorize').getAttribute('href')).toBeNull();
+  expect(page.context().pages().length).toBe(1);
 });
