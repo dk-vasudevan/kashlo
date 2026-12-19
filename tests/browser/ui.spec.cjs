@@ -69,6 +69,11 @@ async function openApp(page) {
               window.__snapshot.profile = { ...args, setupRequired: false, revision: args.revision + 1, ownerEmail: 'sample@example.test' };
               result = { ok: true, profile: structuredClone(window.__snapshot.profile) };
             }
+            if (method === 'saveGmailImports') {
+              window.__snapshot.gmailImports = { ...window.__snapshot.gmailImports, enabled: args.enabled, startDate: args.startDate,
+                version: args.version + 1, sources: args.sources.map((source, i) => ({ ...source, id: source.id || 'fictional-source-' + i })),
+                issues: window.__snapshot.gmailImports?.issues || [], issueCount: window.__snapshot.gmailImports?.issueCount || 0 };
+            }
             if (method === 'saveAutomaticEntry' && args.action === 'save') {
               window.__snapshot.automaticEntries = [{ ...args, id: args.id || 'sample-created-schedule', active: true }];
             }
@@ -1562,4 +1567,61 @@ test('Gmail authorization accepts only Google URLs and never opens a consent flo
   await expect(page.locator('#gmailAuthorize')).toBeHidden();
   expect(await page.locator('#gmailAuthorize').getAttribute('href')).toBeNull();
   expect(page.context().pages().length).toBe(1);
+});
+
+
+test('Gmail source can use a payment method with no saved accounts and leaves account/app blank', async ({ page }) => {
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="gmail"]').click();
+  await page.locator('#addGmailSource').click();
+  await page.locator('#gmailMethod').selectOption('UPI');
+  await expect(page.locator('#gmailDetail')).not.toHaveAttribute('required', '');
+  await expect(page.locator('#gmailDetail')).toHaveValue('');
+  await page.locator('#gmailSender').fill('alerts@example.test');
+  await page.locator('#gmailLast4').fill('4321');
+  await page.locator('#gmailChannel').selectOption('upi');
+  await page.locator('#saveGmailSource').click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'saveGmailImports').length)).toBe(1);
+  const call = await page.evaluate(() => __calls.find(c => c.method === 'saveGmailImports'));
+  expect(call.args.sources[0]).toMatchObject({ method: 'UPI', detail: '', channel: 'upi' });
+  await expect(page.locator('[data-edit-gmail]')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'UPI · ending 4321' })).toBeVisible();
+});
+
+test('Editing a Gmail source prefills fields, preserves its ID and can clear the account/app', async ({ page }) => {
+  await page.evaluate(({ date }) => {
+    state.data.gmailImports = { enabled: false, version: 2, startDate: date, sources: [
+      { id: 'fictional-source', method: 'Card', detail: 'Sample card', sender: 'alerts@example.test', last4: '4321', channel: 'card' }
+    ] };
+  }, { date: date(1) });
+  await navigate(page, 'payments'); await page.locator('[data-manage="gmail"]').click();
+  await page.getByRole('button', { name: 'Edit source', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Edit alert source' })).toBeVisible();
+  await expect(page.locator('#gmailMethod')).toHaveValue('Card');
+  await expect(page.locator('#gmailDetail')).toHaveValue('Sample card');
+  await expect(page.locator('#gmailSender')).toHaveValue('alerts@example.test');
+  await expect(page.locator('#gmailLast4')).toHaveValue('4321');
+  await expect(page.locator('#gmailChannel')).toHaveValue('card');
+  await page.locator('#gmailDetail').selectOption('');
+  await page.locator('#gmailSender').fill('updated@example.test');
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'saveGmailImports').length)).toBe(1);
+  const call = await page.evaluate(() => __calls.find(c => c.method === 'saveGmailImports'));
+  expect(call.args.sources).toEqual([{ id: 'fictional-source', method: 'Card', detail: '', sender: 'updated@example.test', last4: '4321', channel: 'card' }]);
+  await expect(page.getByText('updated@example.test · ending 4321 · card', { exact: true })).toBeVisible();
+});
+
+test('Cancelling a Gmail source edit retains the saved mapping and does not enqueue a save', async ({ page }) => {
+  await page.evaluate(({ date }) => {
+    state.data.gmailImports = { enabled: false, version: 2, startDate: date, sources: [
+      { id: 'fictional-source', method: 'Card', detail: '', sender: 'alerts@example.test', last4: '4321', channel: 'card' }
+    ] };
+  }, { date: date(1) });
+  await navigate(page, 'payments'); await page.locator('[data-manage="gmail"]').click();
+  await page.locator('[data-edit-gmail]').click();
+  await page.locator('#gmailSender').fill('changed@example.test');
+  await page.locator('#cancelGmailSource').click();
+  expect(await page.evaluate(() => __calls.filter(c => c.method === 'saveGmailImports').length)).toBe(0);
+  await page.locator('[data-edit-gmail]').click();
+  await expect(page.locator('#gmailSender')).toHaveValue('alerts@example.test');
 });

@@ -3296,19 +3296,25 @@ function saveGmailImports(input) {
     const old = gmailSettings_(), sources = input.sources;
     if (input.version !== (old.version || 0)) throw new Error("Gmail settings changed. Refresh before saving.");
     if (typeof input.enabled !== "boolean" || !Array.isArray(sources) || sources.length > 10) throw new Error("Choose up to 10 alert sources.");
-    const book = book_(), options = paymentOptions_(book), seen = new Set();
+    const book = book_(), options = paymentOptions_(book), seen = new Set(), seenIds = new Set();
     const checked = sources.map(source => {
       if (!source || typeof source !== "object" || Array.isArray(source)) throw new Error("Choose a valid alert source.");
       const sender = String(source.sender || "").trim().toLowerCase(), last4 = String(source.last4 || ""),
         method = String(source.method || ""), detail = String(source.detail || ""), channel = source.channel;
       if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(sender) || sender.length > 160 || !/^\d{4}$/.test(last4) ||
-          !["card", "upi", "bank"].includes(channel) || !options[method]?.includes(detail))
-        throw new Error("Choose a saved payment account/app, a valid alert sender, the last four digits, and an alert type.");
+          !["card", "upi", "bank"].includes(channel) || !Object.prototype.hasOwnProperty.call(options, method) ||
+          (detail && !options[method].includes(detail)))
+        throw new Error("Choose a payment method, a valid alert sender, the last four digits, and an alert type. Select a saved account/app or leave it blank.");
       const key = sender + ":" + last4 + ":" + channel;
-      if (seen.has(key)) throw new Error("Use one account/app for each sender, last four digits and alert type.");
+      if (seen.has(key)) throw new Error("Use one alert source for each sender, last four digits and alert type. Edit the existing source instead.");
       seen.add(key);
-      const existing = (old.sources || []).find(s => s.sender === sender && s.last4 === last4 && s.channel === channel && s.method === method && s.detail === detail);
-      return { id: existing?.id || Utilities.getUuid(), sender, last4, channel, method, detail };
+      const existing = source.id ? (old.sources || []).find(s => s.id === source.id) :
+        (old.sources || []).find(s => s.sender === sender && s.last4 === last4 && s.channel === channel);
+      if (source.id && !existing) throw new Error("This alert source changed. Refresh before editing it.");
+      const id = existing?.id || Utilities.getUuid();
+      if (seenIds.has(id)) throw new Error("An alert source cannot appear twice. Refresh before saving.");
+      seenIds.add(id);
+      return { id, sender, last4, channel, method, detail };
     });
     dateSerial_(input.startDate);
     if (input.enabled && !checked.length) throw new Error("Add an alert source first.");
@@ -3397,7 +3403,8 @@ function gmailScan_(revision) {
       const source = candidates.length === 1 ? candidates[0] : null;
       let issue = parsed.issue || "";
       if (!source) issue = "This alert matches more than one source. Correct it manually.";
-      if (source && !options[source.method]?.includes(source.detail)) issue = "The selected payment account/app was removed. Choose another one.";
+      if (source && (!Object.prototype.hasOwnProperty.call(options, source.method) ||
+          (source.detail && !options[source.method].includes(source.detail)))) issue = "The selected payment method or account/app was removed. Edit the alert source or choose another one.";
       if (parsed.date && parsed.date > Utilities.formatDate(new Date(Number(email.internalDate) + 86400000), book.getSpreadsheetTimeZone(), "yyyy-MM-dd")) issue = "The transaction date is in the future. Check the original alert.";
       if (parsed.currency && parsed.currency !== workspaceConfig_().display.currency) issue = "The alert uses a different currency. Enter the amount in your workbook currency.";
       const matches = mappings.filter(m => normalized_(m.description) === normalized_(parsed.merchant));

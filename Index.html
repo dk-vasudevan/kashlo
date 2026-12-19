@@ -4429,7 +4429,7 @@
       function gmailManager() {
         const config = state.data?.gmailImports || { sources: [] };
         return '<section class="card"><div class="cardhead"><div><h2>Gmail imports</h2><p>Read transaction alerts from your own Gmail account. Imports appear in Review.</p></div><button class="button" id="addGmailSource">Add alert source</button></div>' +
-          '<p>Choose which saved account/app each alert belongs to. A UPI bank alert often cannot identify the app used. Only confirmed card and UPI debit formats can be added automatically; other formats need correction in Review.</p>' +
+          '<p>Choose the payment method for each alert source. Account/app is optional: a bank alert often cannot identify the UPI app used. Only confirmed card and UPI debit formats can be added automatically; other formats need correction in Review.</p>' +
           '<p>Gmail access is read-only. Kashlo does not send, delete or mark emails as read. Full email bodies are not stored in the workbook.</p>' +
           gmailPermissionMarkup('gmail') +
           '<form id="gmailSettings" aria-label="Gmail import settings"><div class="formgrid"><div class="field"><label for="gmailStart">Import alerts received from</label><input id="gmailStart" type="date" required value="' + esc(config.startDate || settings()?.defaultDate) + '"></div>' +
@@ -4440,8 +4440,8 @@
           (config.lastRun ? '<p>Last scan: ' + esc(config.lastRun) + '</p>' : '') +
           (config.more ? '<p class="notice">More alerts are waiting. Scan now to continue, or let the next daily scan continue.</p>' : '') +
           (config.error ? '<p class="notice warning">' + esc(config.error) + '</p>' : '') +
-          '<h3>Enabled alert sources</h3>' + (config.sources.length ? config.sources.map((source, i) =>
-            '<article class="reviewitem"><div><h3>' + esc(source.method + ' · ' + source.detail) + '</h3><p>' + esc(source.sender + ' · ending ' + source.last4 + ' · ' + source.channel) + '</p></div><button class="button outline" data-remove-gmail="' + i + '">Remove source</button></article>').join('') : '<p>No sources yet. Add a bank alert sender and the last four digits of the account/card.</p>') + '</section>';
+          '<h3>Saved alert sources</h3>' + (config.sources.length ? config.sources.map((source, i) =>
+            '<article class="reviewitem"><div><h3>' + esc(source.method + ' · ' + (source.detail || 'ending ' + source.last4)) + '</h3><p>' + esc(source.sender + ' · ending ' + source.last4 + ' · ' + source.channel) + '</p></div><div class="reviewactions"><button class="button outline" data-edit-gmail="' + i + '">Edit source</button><button class="button outline" data-remove-gmail="' + i + '">Remove source</button></div></article>').join('') : '<p>No sources yet. Add a bank alert sender and the last four digits of the account/card.</p>') + '</section>';
       }
       function gmailSettingsPayload() {
         const config = state.data?.gmailImports || { sources: [], version: 0 };
@@ -4449,31 +4449,41 @@
           startDate: $("#gmailStart")?.value || config.startDate || settings().defaultDate,
           sources: config.sources, version: config.version || 0, requestId: id() };
       }
-      function openGmailSource() {
-        const payload = gmailSettingsPayload();
-        showModalContent('<dialog class="modal" aria-labelledby="gmailSourceTitle"><div class="modal-head"><h2 id="gmailSourceTitle">Add alert source</h2><button class="close" aria-label="Close dialog">×</button></div><form id="gmailSourceForm" aria-labelledby="gmailSourceTitle"><div class="formgrid">' +
-          '<div class="field"><label for="gmailMethod">Payment method</label><select id="gmailMethod" required>' + selectOptions(Object.keys(state.data.paymentOptions || {}).filter(method => state.data.paymentOptions[method].length), '') + '</select></div>' +
-          '<div class="field"><label for="gmailDetail">Account / app</label><select id="gmailDetail" required></select></div>' +
-          '<div class="field full"><label for="gmailSender">Bank alert sender email</label><input id="gmailSender" type="email" maxlength="160" required autocomplete="off" autocapitalize="none" spellcheck="false"><small>Copy the actual sender address from a genuine transaction alert, not the display name.</small></div>' +
-          '<div class="field"><label for="gmailLast4">Last four digits</label><input id="gmailLast4" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required autocomplete="off"><small>Account/card suffix shown in the alert. Never enter the full number.</small></div>' +
-          '<div class="field"><label for="gmailChannel">Alert type</label><select id="gmailChannel">' + selectOptions(['card','upi','bank'], 'card') + '</select></div></div>' +
-          '<p>Bank formats vary. Unsupported alerts go to Review without changing your totals. One alert source can map to one saved account/app.</p>' +
-          gmailPermissionMarkup('gmailSource') + '<div class="modal-footer"><button type="button" class="button outline" id="cancelGmailSource">Cancel</button><button class="button" id="saveGmailSource">Add source</button></div></form></dialog>');
+      function openGmailSource(existing = null) {
+        const payload = gmailSettingsPayload(), methods = Object.keys(state.data.paymentOptions || {}), editing = !!existing;
+        const title = editing ? 'Edit alert source' : 'Add alert source';
+        showModalContent('<dialog class="modal" aria-labelledby="gmailSourceTitle"><div class="modal-head"><h2 id="gmailSourceTitle">' + title + '</h2><button class="close" aria-label="Close dialog">×</button></div><form id="gmailSourceForm" aria-labelledby="gmailSourceTitle"><div class="formgrid">' +
+          '<div class="field"><label for="gmailMethod">Payment method</label><select id="gmailMethod" required>' +
+          (existing && !methods.includes(existing.method) ? '<option selected disabled value="' + esc(existing.method) + '">' + esc(existing.method) + ' (removed)</option>' : '') +
+          (methods.length ? selectOptions(methods, existing?.method || methods[0]) : '<option value="">Add a payment method in Manage first</option>') + '</select></div>' +
+          '<div class="field"><label for="gmailDetail">Account / app (optional)</label><select id="gmailDetail"></select></div>' +
+          '<div class="field full"><label for="gmailSender">Bank alert sender email</label><input id="gmailSender" type="email" maxlength="160" required autocomplete="off" autocapitalize="none" spellcheck="false" value="' + esc(existing?.sender || '') + '"><small>Copy the actual sender address from a genuine transaction alert, not the display name.</small></div>' +
+          '<div class="field"><label for="gmailLast4">Last four digits</label><input id="gmailLast4" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required autocomplete="off" value="' + esc(existing?.last4 || '') + '"><small>Account/card suffix shown in the alert. Never enter the full number.</small></div>' +
+          '<div class="field"><label for="gmailChannel">Alert type</label><select id="gmailChannel">' +
+          [['card', 'Card'], ['upi', 'UPI'], ['bank', 'Bank']].map(([value, label]) => '<option value="' + value + '"' + ((existing?.channel || 'card') === value ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></div></div>' +
+          '<p>Account/app labels imported transactions; it does not filter which UPI app was used. Leave it blank if the alert does not identify the app.</p>' +
+          '<p>Changes apply to future imports. Already recorded transactions stay unchanged.</p>' +
+          gmailPermissionMarkup('gmailSource') + '<div class="modal-footer"><button type="button" class="button outline" id="cancelGmailSource">Cancel</button><button class="button" id="saveGmailSource">' + (editing ? 'Save changes' : 'Add source') + '</button></div></form></dialog>');
         const close = () => closeModal();
         $(".close").onclick = close; $("#cancelGmailSource").onclick = close;
-        const populate = () => { $("#gmailDetail").innerHTML = selectOptions(state.data.paymentOptions[$("#gmailMethod").value] || [], ''); };
-        $("#gmailMethod").onchange = populate; populate();
+        const populate = (selected = '') => {
+          const accounts = state.data.paymentOptions[$("#gmailMethod").value] || [];
+          $("#gmailDetail").innerHTML = '<option value="">Not recorded</option>' +
+            (selected && !accounts.includes(selected) ? '<option selected disabled value="' + esc(selected) + '">' + esc(selected) + ' (removed)</option>' : '') + selectOptions(accounts, selected);
+        };
+        $("#gmailMethod").onchange = () => populate(); populate(existing?.detail || '');
         $("#gmailSourceCheckPermissions").onclick = () => checkGmailPermissions("gmailSource");
         $("#gmailSourceForm").onsubmit = async event => {
           event.preventDefault();
           if (!event.target.reportValidity()) return;
-          const source = { method: $("#gmailMethod").value, detail: $("#gmailDetail").value,
+          const source = { ...(editing ? { id: existing.id } : {}), method: $("#gmailMethod").value, detail: $("#gmailDetail").value,
             sender: $("#gmailSender").value, last4: $("#gmailLast4").value, channel: $("#gmailChannel").value };
           const button = $("#saveGmailSource");
           if (button.disabled) return;
           button.disabled = true;
           if (payload.enabled && !(await checkGmailPermissions('gmailSource'))) { button.disabled = false; return; }
-          return queueChange('saveGmailImports', { ...payload, sources: [...payload.sources, source] }, 'Save Gmail alert source');
+          const sources = editing ? payload.sources.map(item => item.id === existing.id ? source : item) : [...payload.sources, source];
+          return queueChange('saveGmailImports', { ...payload, sources }, editing ? 'Edit Gmail alert source' : 'Save Gmail alert source');
         };
       }
       function gmailReviewIssues() {
@@ -5581,7 +5591,10 @@
           };
         });
         if (state.view === "payments" && state.manageSection === "gmail") {
-          $("#addGmailSource").onclick = openGmailSource;
+          $("#addGmailSource").onclick = () => openGmailSource();
+          document.querySelectorAll('[data-edit-gmail]').forEach(button => {
+            button.onclick = () => openGmailSource(state.data.gmailImports.sources[Number(button.dataset.editGmail)]);
+          });
           $("#gmailCheckPermissions").onclick = () => checkGmailPermissions();
           void checkGmailPermissions();
           $("#gmailSettings").onsubmit = async event => {

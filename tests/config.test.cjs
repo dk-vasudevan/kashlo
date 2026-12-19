@@ -7915,7 +7915,7 @@ test('Gmail consent, identity, source selection and workspace revision are enfor
   f.api.Gmail.Users.getProfile = () => ({ emailAddress: 'owner@example.test' });
   assert.throws(() => f.api.saveGmailImports({ ...input, sources: [{ ...f.source, sender: 'test) OR in:anywhere' }] }), /valid alert sender/);
   assert.throws(() => f.api.saveGmailImports({ ...input, sources: [{ ...f.source, detail: 'Not saved' }] }), /valid alert sender/);
-  assert.throws(() => f.api.saveGmailImports({ ...input, sources: [f.source, f.source] }), /one account/);
+  assert.throws(() => f.api.saveGmailImports({ ...input, sources: [f.source, f.source] }), /one alert source/);
   f.api.saveGmailImports(input); assert.equal(f.triggers.length, 1); assert.equal(f.api.gmailSettings_().version, 2);
   f.api.saveGmailImports({ ...input, requestId: 'gmail_disable_fictional', version: 2, enabled: false });
   assert.equal(f.triggers.length, 0); assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1 }), /Enable Gmail/);
@@ -8040,7 +8040,7 @@ test('Saving disabled alert sources needs neither Gmail nor scheduling consent',
   const f = gmailFixture(), record = JSON.parse(f.properties['kashlo:workspace:v1']); delete record.gmailImports;
   f.properties['kashlo:workspace:v1'] = JSON.stringify(record);
   delete f.api.ScriptApp; delete f.api.Gmail;
-  f.api.saveGmailImports({ requestId: 'permission_disabled_fictional', workspaceRevision: 1, version: 0, enabled: false, startDate: '2026-11-01', sources: [f.source] });
+  f.api.saveGmailImports({ requestId: 'permission_disabled_fictional', workspaceRevision: 1, version: 0, enabled: false, startDate: '2026-11-01', sources: [{ ...f.source, id: undefined }] });
   assert.equal(f.api.gmailSettings_().enabled, false);
   assert.equal(f.api.gmailSettings_().sources.length, 1);
 });
@@ -8050,4 +8050,46 @@ test('Disabling imports remains effective after scheduling permission was revoke
   assert.equal(f.api.gmailSettings_().enabled, false);
   f.api.scheduledGmailImport({ triggerUid: 'fictional-trigger' });
   assert.equal(f.calls.length, 0);
+});
+
+
+test('Gmail alert sources allow a blank account/app and import without guessing one', () => {
+  const f = gmailFixture();
+  const input = { requestId: 'optional_account_fictional', workspaceRevision: 1, version: 1, enabled: true, startDate: '2026-11-01', sources: [{ ...f.source, detail: '' }] };
+  f.api.saveGmailImports(input);
+  f.book.getSheetByName(f.config.paymentMethodsSheet).getRange(2, 3).setValue('No');
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const imported = f.api.getData({ year: 2026 }).transactions.find(t => t.notes.includes('Added automatically from Gmail.'));
+  assert.ok(imported); assert.equal(imported.paymentMethod, 'Card'); assert.equal(imported.paymentDetail, '');
+  assert.equal(f.api.gmailSnapshot_(f.book).issueCount, 0);
+});
+test('Editing an alert source keeps its identity and receipts and affects only later imports', () => {
+  const f = gmailFixture(), api = f.api;
+  api.scanGmailImports({ workspaceRevision: 1 });
+  const oldEntry = api.getData({ year: 2026 }).transactions.find(t => t.notes.includes('Added automatically from Gmail.'));
+  api.saveGmailImports({ requestId: 'edit_account_fictional', workspaceRevision: 1, version: 1, enabled: true, startDate: '2026-11-01', sources: [{ ...f.source, detail: '' }] });
+  assert.equal(api.gmailSettings_().sources[0].id, f.source.id);
+  f.messages.push(gmailAlert(fictionalCardAlert.replace('INR 125.50', 'INR 126.50'), { id: 'fictionalmail02' }));
+  api.scanGmailImports({ workspaceRevision: 1 });
+  const entries = api.getData({ year: 2026 }).transactions.filter(t => t.notes.includes('Added automatically from Gmail.'));
+  assert.equal(entries.length, 2);
+  assert.equal(entries.find(t => t.row === oldEntry.row).paymentDetail, 'Sample card');
+  assert.equal(entries.find(t => t.amount === 126.5).paymentDetail, '');
+  assert.equal(api.gmailRecords_(f.book).length, 2);
+});
+test('Editing a sender or suffix preserves the source ID and rejects stale or repeated IDs', () => {
+  const f = gmailFixture(), api = f.api, input = { requestId: 'edit_sender_fictional', workspaceRevision: 1, version: 1, enabled: false, startDate: '2026-11-01', sources: [{ ...f.source, sender: 'other@example.test', last4: '9876', detail: '' }] };
+  api.saveGmailImports(input);
+  assert.equal(api.gmailSettings_().sources[0].id, f.source.id);
+  assert.equal(api.gmailSettings_().sources[0].last4, '9876');
+  const before = f.properties['kashlo:workspace:v1'];
+  assert.throws(() => api.saveGmailImports({ ...input, requestId: 'stale_source_fictional', version: 2, sources: [{ ...f.source, id: 'not-a-saved-source' }] }), /changed/);
+  assert.throws(() => api.saveGmailImports({ ...input, requestId: 'duplicate_source_fictional', version: 2, sources: [input.sources[0], { ...input.sources[0], last4: '1234' }] }), /cannot appear twice/);
+  assert.equal(f.properties['kashlo:workspace:v1'], before);
+});
+test('Optional accounts do not permit invalid methods, unknown account labels or duplicate source identities', () => {
+  const f = gmailFixture(), input = { requestId: 'invalid_optional_fictional', workspaceRevision: 1, version: 1, enabled: false, startDate: '2026-11-01', sources: [] };
+  for (const source of [{ ...f.source, method: 'Not saved', detail: '' }, { ...f.source, detail: 'Unknown app' }, { ...f.source, method: '__proto__', detail: '' }])
+    assert.throws(() => f.api.saveGmailImports({ ...input, sources: [source] }), /Choose a payment method/);
+  assert.throws(() => f.api.saveGmailImports({ ...input, sources: [f.source, { ...f.source, detail: '' }] }), /one alert source/);
 });
