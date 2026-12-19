@@ -480,12 +480,16 @@ function ensureMultiYearWorkbook_(book) {
       next = boundJournalFormula_(next, capacities);
       if (next !== formula) sheet.getRange(r + 1, col + 1).setFormula(next);
     }));
-    const title = sheet.getRange(1, 1).getValues()[0][0];
-    if (typeof title === "string" && /^(?:\d{4}|\{year\})\s/.test(title))
-      literal_(sheet.getRange(1, 1), title.replace(/^(?:\d{4}|\{year\})\s+/, ""));
+    const titleCell = sheet.getRange(1, 1), title = titleCell.getValues()[0][0];
+    if (titleCell.getFormula().includes("'Start here'!$B$16")) literal_(titleCell, plan.name);
+    else if (typeof title === "string" && /^(?:\d{4}|\{year\})\s/.test(title))
+      literal_(titleCell, title.replace(/^(?:\d{4}|\{year\})\s+/, ""));
   }
-  if (!dashboard.getRange(3, 2).getValues()[0][0])
-    dashboard.getRange(3, 2).setValue(dateSerial_(currentWorkbookYear_(book) + "-01-01")).setNumberFormat(c.dateFormat);
+  const monthSelector = dashboard.getRange(3, 2), selectedMonth = monthSelector.getValues()[0][0];
+  // Legacy B3 can point at A12; make its current date independent before A12 starts reading B3.
+  if (monthSelector.getFormula() || !selectedMonth)
+    monthSelector.setValue(selectedMonth instanceof Date || typeof selectedMonth === "number" ? selectedMonth :
+      dateSerial_(currentWorkbookYear_(book) + "-01-01")).setNumberFormat(c.dateFormat);
   dashboard.getRange(3, 2).setDataValidation(dateRule);
   dashboard.getRange(12, 1, 12, 1).setFormulas(Array.from({ length: 12 }, (_, month) => ["=DATE(YEAR($B$3)," + (month + 1) + ",1)"]));
   installMonthReviewFormulas_(book);

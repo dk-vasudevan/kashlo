@@ -7755,3 +7755,27 @@ test("invalid reporting years leave profile settings and workbook data unchanged
     assert.equal(JSON.stringify(f.expense.cells), cells);
   }
 });
+
+
+test("legacy dashboard migration breaks the selected-month cycle and removes assigned-year titles", () => {
+  const f = fixture({ legacy: true }), api = f.rawContext;
+  prepareProfileWorkbook(f);
+  const dashboard = f.sheets[f.resolve(f.config.dashboardSheet)];
+  dashboard.getRange(1, 1).setFormula(`=IF('Start here'!$B$16="","Dashboard",'Start here'!$B$16&" Dashboard")`);
+  dashboard.getRange(3, 2).setFormula("=A12");
+  const getRange = dashboard.getRange.bind(dashboard), selectedDate = 46539;
+  dashboard.getRange = (...args) => {
+    const range = getRange(...args);
+    if (args[0] === 3 && args[1] === 2) {
+      const values = range.getValues;
+      range.getValues = () => range.getFormula() === "=A12" ? [[selectedDate]] : values();
+    }
+    return range;
+  };
+  api.ensureMultiYearWorkbook_(f.book);
+  assert.equal(dashboard.getRange(3, 2).getFormula(), "");
+  assert.equal(dashboard.getRange(3, 2).getValues()[0][0], selectedDate);
+  assert.equal(dashboard.getRange(1, 1).getFormula(), "");
+  assert.equal(dashboard.getRange(1, 1).getValues()[0][0], "Dashboard");
+  assert.equal(dashboard.getRange(12, 1).getFormula(), "=DATE(YEAR($B$3),1,1)");
+});
