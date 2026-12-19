@@ -47,6 +47,10 @@ On a phone, open the menu beside the logo to change pages. Tap **Details** on a 
 
 **[Read the everyday-use guide →](SETUP.md#use-kashlo)** — includes custom-calendar checkmarks, payment choices, expense groups, bulk duplicate review, and month completeness.
 
+## Optional Gmail imports
+
+Choose your alert sources in **Manage → Gmail imports** to scan your own Gmail around 1 AM. Recognized card/UPI debit alerts are added with an automatic note and sent to Review. Unknown formats or descriptions stay out of totals until corrected. Gmail access is read-only and requires authorization. [Setup and supported formats →](SETUP.md#optional-gmail-transaction-imports)
+
 ## Before you start
 
 - **One workbook and private app across years.** Set **Reporting years** in **Profile & settings**, then use the year selector to view those years. Descriptions, defaults, payment choices, groups, and automatic schedules stay available.

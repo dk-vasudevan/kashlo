@@ -220,6 +220,7 @@ function saveWorkspaceSettings(input) {
       year,
       reportingYears,
       transactionFormOptions: previous?.transactionFormOptions,
+      gmailImports: previous?.spreadsheetId === spreadsheetId ? previous.gmailImports : undefined,
       revision: (previous?.revision || 0) + 1,
     };
     const previousZone = book.getSpreadsheetTimeZone();
@@ -1118,6 +1119,8 @@ function dataSnapshot_(requestedYear) {
         issues.push(String(r[columns.duplicateIssue - 1]));
       if (String(r[columns.reviewNote - 1] || "").startsWith("Automatic entry:") && decision !== "Okay")
         issues.push("Automatic entry awaiting review");
+      if (String(r[columns.reviewNote - 1] || "").startsWith("Gmail import:") && decision !== "Okay")
+        issues.push("Gmail import awaiting review");
       const missing = missingLabelIssues_(r);
       missing.forEach(issue => { if (!issues.includes(issue)) issues.push(issue); });
       columns.otherIssues.forEach((column) => {
@@ -1240,6 +1243,7 @@ function dataSnapshot_(requestedYear) {
     transactionFormOptions: transactionFormOptions_(),
     savedAmounts: savedAmounts_(book),
     automaticEntries: automaticEntries_(book).filter(entry => !entry.deleted),
+    gmailImports: gmailSnapshot_(book),
     paymentOptions: paymentOptions_(book, paymentMethods, paymentRecords),
     trips: groups,
     groupStatuses,
@@ -1538,13 +1542,19 @@ function addTransaction(input) {
     throw new Error("Missing transaction.");
   return withWorkspaceWrite_(
     input,
-    ({ book, sheet, values }) => appendTransaction_(book, sheet, values, input.type),
+    ({ book, sheet, values, gmail }) => {
+      if (gmail) gmailMark_(gmail.sheet, gmail.record, "Started");
+      const result = appendTransaction_(book, sheet, values, input.type);
+      if (gmail) gmailFinish_(book, gmail.sheet, gmail.record, result);
+      return result;
+    },
     () => {
       const book = book_();
       return {
         book,
         sheet: sheet_(book, input.type),
-        values: transactionValues_(book, input, null, "", true),
+        values: transactionValues_(book, input.gmailMessageId ? { ...input, notes: gmailNote_(input.notes) } : input, null, "", true),
+        gmail: input.gmailMessageId ? gmailResolution_(book, input.gmailMessageId) : null,
       };
     },
   );
@@ -3193,4 +3203,262 @@ function processAutomaticEntries_(book) {
     }
   }
   return errors;
+}
+
+// Gmail is opt-in and read-only. Only explicit alert sources are scanned; the
+// permanent workbook ledger prevents re-import after deletion or uncertain writes.
+const GMAIL_LEDGER_ = "Gmail Imports";
+const GMAIL_HEADERS_ = ["Message ID", "Status", "Received", "Source ID", "Merchant", "Date", "Amount", "Currency", "Issue", "Description", "Journal"];
+function gmailSettings_() { return workspaceRecord_()?.gmailImports || { enabled: false, sources: [] }; }
+function gmailState_() {
+  try {
+    const value = JSON.parse(PropertiesService.getScriptProperties().getProperty("kashlo:gmail:scan") || "{}");
+    return value.workbook === workspaceConfig_().spreadsheetId ? value : {};
+  } catch (error) { return {}; }
+}
+function gmailSaveState_(state) {
+  PropertiesService.getScriptProperties().setProperty("kashlo:gmail:scan", JSON.stringify({ ...state, workbook: workspaceConfig_().spreadsheetId }));
+}
+function gmailRecords_(book) {
+  const sheet = book.getSheetByName(GMAIL_LEDGER_);
+  if (sheet && (sheet.getMaxColumns() < GMAIL_HEADERS_.length ||
+      sheet.getRange(1, 1, 1, GMAIL_HEADERS_.length).getValues()[0].some((value, i) => value !== GMAIL_HEADERS_[i])))
+    throw new Error("The Gmail Imports sheet has an unexpected layout. Keep its receipt columns unchanged.");
+  return !sheet || sheet.getLastRow() < 2 ? [] : sheet.getRange(2, 1, sheet.getLastRow() - 1, GMAIL_HEADERS_.length).getValues().map((r, i) => ({
+    id: String(r[0]), status: String(r[1]), received: String(r[2]), source: String(r[3]), merchant: String(r[4]), date: String(r[5]),
+    amount: r[6], currency: String(r[7]), issue: String(r[8]), description: String(r[9]), type: String(r[10]), row: i + 2
+  })).filter(record => record.id);
+}
+function gmailSnapshot_(book) {
+  const settings = gmailSettings_(), state = gmailState_();
+  const pending = gmailRecords_(book).filter(r => ["Issue", "Started"].includes(r.status));
+  return { enabled: !!settings.enabled, sources: settings.sources || [], startDate: settings.startDate || "", version: settings.version || 0,
+    scheduledTimeZone: settings.timeZone || "", lastRun: state.lastRun || "", error: state.error || "", more: !!state.until,
+    issueCount: pending.length, issues: pending.slice(0, 100).map(r => ({ ...r, issue: r.status === "Started"
+      ? "An import may have started. Check the journals before dismissing this issue; it will not be retried automatically." : r.issue })) };
+}
+function gmailNote_(notes) {
+  const marker = "Added automatically from Gmail.", text = String(notes || "").trim();
+  return text.includes(marker) ? text : (text ? text + "\n" : "") + marker;
+}
+function gmailResolution_(book, id) {
+  const record = gmailRecords_(book).find(r => r.id === id);
+  if (!record || record.status !== "Issue") throw new Error("This import is no longer awaiting correction. Refresh Review.");
+  return { sheet: book.getSheetByName(GMAIL_LEDGER_), record };
+}
+function gmailMark_(sheet, record, status) {
+  literal_(sheet.getRange(record.row, 2), status);
+  SpreadsheetApp.flush();
+  record.status = status;
+}
+function gmailFinish_(book, sheet, record, result) {
+  literal_(sheet_(book, result.type).getRange(result.row, workspaceConfig_().layout.journal.reviewNote), "Gmail import: " + record.id);
+  SpreadsheetApp.flush();
+  gmailMark_(sheet, record, "Imported");
+}
+function dismissGmailIssue(input) {
+  return withWorkspaceWrite_(input, ({ sheet, record }) => {
+    gmailMark_(sheet, record, "Ignored"); return { ok: true };
+  }, () => {
+    const book = book_(), record = gmailRecords_(book).find(r => r.id === input.messageId);
+    if (!record || !["Issue", "Started"].includes(record.status)) throw new Error("Refresh Review; this issue has already changed.");
+    return { sheet: book.getSheetByName(GMAIL_LEDGER_), record };
+  });
+}
+function saveGmailImports(input) {
+  return withWorkspaceWrite_(input, plan => {
+    const record = workspaceRecord_(), previous = record.gmailImports;
+    let trigger;
+    if (plan.enabled) {
+      // The API identity must match this private deployment, including manual scans.
+      trigger = ScriptApp.newTrigger("scheduledGmailImport").timeBased().atHour(1).nearMinute(0).everyDays(1).inTimezone(record.timeZone).create();
+    }
+    const settings = { ...plan, version: (previous?.version || 0) + 1, triggerId: trigger ? trigger.getUniqueId() : "", timeZone: record.timeZone };
+    try {
+      PropertiesService.getScriptProperties().setProperty(WORKSPACE_SETTINGS_KEY_, JSON.stringify({ ...record, gmailImports: settings }));
+    } catch (error) {
+      if (trigger) ScriptApp.deleteTrigger(trigger);
+      throw error;
+    }
+    // Only our own obsolete triggers are removed; other project schedules stay intact.
+    ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === "scheduledGmailImport" && t.getUniqueId() !== settings.triggerId)
+      .forEach(t => ScriptApp.deleteTrigger(t));
+    return { ok: true };
+  }, () => {
+    const old = gmailSettings_(), sources = input.sources;
+    if (input.version !== (old.version || 0)) throw new Error("Gmail settings changed. Refresh before saving.");
+    if (typeof input.enabled !== "boolean" || !Array.isArray(sources) || sources.length > 10) throw new Error("Choose up to 10 alert sources.");
+    const book = book_(), options = paymentOptions_(book), seen = new Set();
+    const checked = sources.map(source => {
+      if (!source || typeof source !== "object" || Array.isArray(source)) throw new Error("Choose a valid alert source.");
+      const sender = String(source.sender || "").trim().toLowerCase(), last4 = String(source.last4 || ""),
+        method = String(source.method || ""), detail = String(source.detail || ""), channel = source.channel;
+      if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(sender) || sender.length > 160 || !/^\d{4}$/.test(last4) ||
+          !["card", "upi", "bank"].includes(channel) || !options[method]?.includes(detail))
+        throw new Error("Choose a saved payment account/app, a valid alert sender, the last four digits, and an alert type.");
+      const key = sender + ":" + last4 + ":" + channel;
+      if (seen.has(key)) throw new Error("Use one account/app for each sender, last four digits and alert type.");
+      seen.add(key);
+      const existing = (old.sources || []).find(s => s.sender === sender && s.last4 === last4 && s.channel === channel && s.method === method && s.detail === detail);
+      return { id: existing?.id || Utilities.getUuid(), sender, last4, channel, method, detail };
+    });
+    dateSerial_(input.startDate);
+    if (input.enabled && !checked.length) throw new Error("Add an alert source first.");
+    if (input.enabled) gmailIdentity_();
+    return { enabled: input.enabled, sources: checked, startDate: input.startDate };
+  });
+}
+// Run from the editor when Google needs renewed consent; no imports or triggers are created.
+function authorizeGmailImports() {
+  authorize_(); gmailIdentity_(); ScriptApp.getProjectTriggers();
+  return { ok: true };
+}
+function gmailIdentity_() {
+  if (normalized_(Gmail.Users.getProfile("me").emailAddress) !== normalized_(Session.getEffectiveUser().getEmail()))
+    throw new Error("Authorize Gmail using the Google account that owns this deployment.");
+}
+// Apps Script runs this approximately at 1 AM (within roughly 15 minutes).
+function scheduledGmailImport(event) {
+  authorize_();
+  const settings = gmailSettings_();
+  if (!settings.enabled || !event || String(event.triggerUid) !== settings.triggerId) return;
+  try { gmailScan_(); }
+  catch (error) { gmailSaveState_({ ...gmailState_(), lastRun: new Date().toISOString(), error: "Gmail import stopped. Check permissions and alert sources, then run Scan now." }); }
+}
+function scanGmailImports(input) {
+  authorize_();
+  if (!input || typeof input !== "object" || input.workspaceRevision === undefined) throw new Error("Refresh before scanning Gmail.");
+  return gmailScan_(input.workspaceRevision);
+}
+function gmailScan_(revision) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(FINANCE.limits.writeLockTimeoutMs);
+  try {
+    workspaceConfigCache_ = null;
+    const settings = gmailSettings_();
+    if (revision !== undefined && workspaceRecord_()?.revision !== revision) throw new Error("Workspace settings changed. Refresh before scanning Gmail.");
+    if (!settings.enabled) throw new Error("Enable Gmail imports in Manage first.");
+    gmailIdentity_();
+    const book = book_(), state = gmailState_(), now = Date.now(), start = Date.parse(settings.startDate + "T00:00:00Z") - 86400000,
+      same = state.version === settings.version, since = Math.max(start, Number(same && state.since || start) - 2 * 86400000),
+      until = same && state.until || now;
+    const q = "in:anywhere -in:spam -in:trash {" + settings.sources.map(s => "from:" + s.sender).filter((s,i,a) => a.indexOf(s) === i).join(" ") +
+      "} after:" + Math.floor((same && state.until ? state.windowSince : since) / 1000) + " before:" + Math.ceil(until / 1000);
+    const page = Gmail.Users.Messages.list("me", { q, maxResults: 20, ...(same && state.pageToken ? { pageToken: state.pageToken } : {}) });
+    const sheet = automaticStorage_(book, GMAIL_LEDGER_, GMAIL_HEADERS_), records = gmailRecords_(book), known = new Set(records.map(r => r.id)),
+      options = paymentOptions_(book), mappings = Object.keys(workspaceConfig_().lookupSheets).flatMap(type => {
+        const c = workspaceConfig_().layout.lookup;
+        return mappingRows_(requiredSheet_(book, workspaceConfig_().lookupSheets[type])).filter(r => r[c.description - 1]).map(r => ({ type, description: String(r[c.description - 1]), category: String(r[c.category - 1]) }));
+      });
+    const transactionKeys = new Set(), c = workspaceConfig_().layout.journal, dates = new Map();
+    const transactionKey = (type, description, amount, date) => JSON.stringify([type, normalized_(description), Number(amount), date]);
+    Object.keys(workspaceConfig_().sheets).forEach(type => {
+      const journal = sheet_(book, type);
+      journal.getRange(c.firstDataRow, 1, journal.getMaxRows() - c.firstDataRow + 1, journalWidth_()).getValues().forEach(r => {
+        if (r[c.description - 1]) transactionKeys.add(transactionKey(type, r[c.description - 1], r[c.amount - 1], dateString_(r[c.date - 1], book.getSpreadsheetTimeZone(), dates)));
+      });
+    });
+    for (const message of page.messages || []) {
+      if (known.has(message.id)) continue;
+      const email = Gmail.Users.Messages.get("me", message.id, { format: "full" });
+      const received = Utilities.formatDate(new Date(Number(email.internalDate)), book.getSpreadsheetTimeZone(), "yyyy-MM-dd");
+      if (received < settings.startDate) continue;
+      const parsed = gmailParse_(email), candidates = settings.sources.filter(s => s.sender === parsed.sender &&
+        (!parsed.last4 || s.last4 === parsed.last4) && (!parsed.channel || s.channel === parsed.channel));
+      if (!candidates.length) continue; // An alert for an account the user has not enabled.
+      const source = candidates.length === 1 ? candidates[0] : null;
+      let issue = parsed.issue || "";
+      if (!source) issue = "This alert matches more than one source. Correct it manually.";
+      if (source && !options[source.method]?.includes(source.detail)) issue = "The selected payment account/app was removed. Choose another one.";
+      if (parsed.date && parsed.date > Utilities.formatDate(new Date(Number(email.internalDate) + 86400000), book.getSpreadsheetTimeZone(), "yyyy-MM-dd")) issue = "The transaction date is in the future. Check the original alert.";
+      if (parsed.currency && parsed.currency !== workspaceConfig_().display.currency) issue = "The alert uses a different currency. Enter the amount in your workbook currency.";
+      const matches = mappings.filter(m => normalized_(m.description) === normalized_(parsed.merchant));
+      const match = matches.length === 1 ? matches[0] : null;
+      if (!match && !issue) issue = "Choose a saved description and category for this merchant.";
+      if (match?.type === "income") issue = "This debit needs an expense or investment description. Check the transaction.";
+      const record = { id: message.id, status: "Issue", received, source: source?.id || "", merchant: parsed.merchant || "", date: parsed.date || "",
+        amount: parsed.amount || "", currency: parsed.currency || "", issue, description: match?.description || "", type: match?.type || "", row: sheet.getLastRow() + 1 };
+      let values;
+      if (!issue) {
+        try {
+          values = transactionValues_(book, { type: match.type, description: match.description, category: match.category,
+            amount: parsed.amount, date: parsed.date, paymentMethod: match.type === "income" ? "" : source.method,
+            paymentDetail: match.type === "income" ? "" : source.detail, notes: gmailNote_("") }, null, "", true);
+          const duplicate = transactionKeys.has(transactionKey(match.type, match.description, parsed.amount, parsed.date));
+          if (duplicate) record.issue = "A transaction with this date, description and amount already exists. Check before adding another.";
+        } catch (error) { record.issue = "Check the saved description, category and payment details before adding this alert."; }
+      }
+      if (record.row > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), record.row - sheet.getMaxRows());
+      [record.id, record.status, record.received, record.source, record.merchant, record.date, record.amount, record.currency, record.issue, record.description, record.type]
+        .forEach((value, i) => typeof value === "number" ? sheet.getRange(record.row, i + 1).setValue(value) : literal_(sheet.getRange(record.row, i + 1), value));
+      SpreadsheetApp.flush();
+      known.add(record.id);
+      if (!record.issue && values) {
+        gmailMark_(sheet, record, "Started");
+        const result = appendTransaction_(book, sheet_(book, match.type), values, match.type);
+        gmailFinish_(book, sheet, record, result);
+        transactionKeys.add(transactionKey(match.type, match.description, parsed.amount, parsed.date));
+      }
+    }
+    gmailSaveState_({ version: settings.version, since: page.nextPageToken ? state.since || start : until,
+      windowSince: same && state.until ? state.windowSince : since, until: page.nextPageToken ? until : null,
+      pageToken: page.nextPageToken || "", lastRun: new Date().toISOString(), error: "" });
+    return { ok: true };
+  } finally { lock.releaseLock(); }
+}
+function gmailHeader_(email, name) {
+  return (email.payload?.headers || []).filter(h => h.name.toLowerCase() === name.toLowerCase()).map(h => h.value).join("\n");
+}
+function gmailText_(payload) {
+  const parts = [];
+  const visit = p => {
+    if (p.filename) return;
+    if (p.body?.data && ["text/plain", "text/html"].includes(p.mimeType))
+      parts.push({ type: p.mimeType, text: Utilities.newBlob(Utilities.base64DecodeWebSafe(p.body.data)).getDataAsString("UTF-8") });
+    (p.parts || []).forEach(visit);
+  };
+  visit(payload || {});
+  const plain = parts.filter(p => p.type === "text/plain"), chosen = plain.length ? plain : parts;
+  return chosen.map(p => p.type === "text/plain" ? p.text : p.text.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<(?:br|\/p|\/div|\/tr|\/td)\b[^>]*>/gi, "\n").replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ").replace(/&amp;/gi, "&")).join("\n").slice(0, 100000).replace(/\r/g, "");
+}
+function gmailAlertDate_(text) {
+  const match = String(text).match(/\b(\d{4})-(\d{2})-(\d{2})\b|\b(\d{1,2})[- /](\d{1,2})[- /](\d{4}|\d{2})\b/);
+  if (!match) return "";
+  const year = match[1] || (match[6].length === 2 ? "20" + match[6] : match[6]),
+    date = year + "-" + (match[2] || match[5]).padStart(2, "0") + "-" + (match[3] || match[4]).padStart(2, "0");
+  try { dateSerial_(date); return date; } catch (error) { return ""; }
+}
+// Conservative format families: labelled card alerts and explicit UPI debit clauses.
+// Balances, statements, reminders and unknown formats never supply transaction amounts.
+function gmailParse_(email) {
+  const from = gmailHeader_(email, "From"), address = from.match(/<([^<>]+)>/)?.[1] || from.trim(), sender = address.toLowerCase(),
+    text = gmailText_(email.payload), auth = (email.payload?.headers || []).filter(h => h.name.toLowerCase() === "authentication-results")
+      .map(h => String(h.value).replace(/\r?\n[ \t]+/g, " ")), domain = sender.split("@")[1];
+  const result = { sender, issue: "Unrecognized transaction alert. Check the email and enter its details." };
+  if (!domain || !auth.some(line => /^mx\.google\.com\s*;/i.test(line.trim()) &&
+      /\bdmarc=pass\b/i.test(line) && new RegExp("header\\.from=" + domain.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:[;\\s]|$)", "i").test(line))) {
+    result.issue = "The sender could not be authenticated. Check the original email carefully."; return result;
+  }
+  if (/\b(failed|declined|unsuccessful|reversed|refund|statement|payment due|otp|one.time password)\b/i.test(text)) return result;
+  let amount, merchant, date, last4, currency, channel;
+  const card = text.match(/Transaction\s+Amount\s*:\s*(INR|USD|EUR|GBP|VND|Rs\.?|₹)\s*([\d,]+(?:\.\d{1,2})?)/i);
+  const upi = text.match(/(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+is\s+debited\s+from\s+your\s+account\s+ending\s+(\d{4})\s+towards\s+VPA\s+[^\n]+?\(([^)]+)\)\s+on\s+([^\n.]+)/i);
+  if (card) {
+    amount = card[2]; currency = /^(rs\.?|₹)$/i.test(card[1]) ? "INR" : card[1].toUpperCase();
+    merchant = text.match(/Merchant\s+Name\s*:\s*([^\n]+)/i)?.[1]?.trim();
+    last4 = text.match(/(?:Credit|Debit)\s+Card\s+(?:No\.?|number)\s*[:.]?\s*[*xX]*(\d{4})\b/i)?.[1];
+    date = gmailAlertDate_(text.match(/Date\s*(?:&|and)\s*Time\s*:\s*([^\n]+)/i)?.[1] || ""); channel = "card";
+  } else if (upi) {
+    amount = upi[1]; currency = "INR"; last4 = upi[2]; merchant = upi[3].trim(); date = gmailAlertDate_(upi[4]); channel = "upi";
+  }
+  if (last4) Object.assign(result, { last4, channel });
+  if (!amount || !merchant || !date || !last4) return result;
+  if ((text.match(/Transaction\s+Amount\s*:/gi) || []).length > 1 ||
+      (text.match(/is\s+debited\s+from\s+your\s+account/gi) || []).length > 1 || (card && upi) ||
+      !/^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d{1,2})?$/.test(amount)) return result;
+  const value = Number(amount.replace(/,/g, ""));
+  if (!Number.isFinite(value) || value <= 0 || value > workspaceConfig_().limits.maximumAmount || merchant.length > 180) return result;
+  return { sender, amount: value, currency, merchant, date, last4, channel, issue: "" };
 }

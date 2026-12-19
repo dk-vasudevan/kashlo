@@ -7779,3 +7779,233 @@ test("legacy dashboard migration breaks the selected-month cycle and removes ass
   assert.equal(dashboard.getRange(1, 1).getValues()[0][0], "Dashboard");
   assert.equal(dashboard.getRange(12, 1).getFormula(), "=DATE(YEAR($B$3),1,1)");
 });
+
+// Entirely fictional alerts. Never use exported personal email messages here.
+function gmailAlert(text, overrides = {}) {
+  return { id: 'fictionalmail01', internalDate: String(Date.UTC(2026, 10, 18, 10)), payload: {
+    mimeType: 'text/plain', headers: [
+      { name: 'From', value: 'Example Alerts <alerts@example.test>' },
+      { name: 'Authentication-Results', value: 'mx.google.com; dmarc=pass header.from=example.test' }
+    ], body: { data: Buffer.from(text).toString('base64url') }
+  }, ...overrides };
+}
+const fictionalCardAlert = 'Dear Customer,\nTransaction Amount: INR 125.50\nMerchant Name: Sample appliance\nExample Credit Card No. XX4321\nDate & Time: 18-11-2026, 11:00:00 IST\nAvailable Limit: INR 99999.00\nTotal Credit Limit: INR 100000.00';
+function gmailFixture() {
+  const f = fixture(), api = f.rawContext, source = { id: 'fictional-source', sender: 'alerts@example.test', last4: '4321', channel: 'card', method: 'Card', detail: 'Sample card' };
+  api.Utilities.base64DecodeWebSafe = data => Buffer.from(data, 'base64url');
+  api.Utilities.newBlob = bytes => ({ getDataAsString: () => Buffer.from(bytes).toString('utf8') });
+  api.Utilities.getUuid = () => 'fictional-source';
+  const payment = f.book.insertSheet(f.config.paymentMethodsSheet);
+  payment.getRange(1, 1, 2, 3).setValues([['Payment method', 'Name', 'Available for new entries'], ['Card', 'Sample card', 'Yes']]);
+  // The fixture's older shared labels are deliberately made journal-specific.
+  const c = f.config.layout.lookup;
+  f.sheets[f.resolve(f.config.lookupSheets.income)].getRange(c.firstDataRow, c.description).setValue('Sample salary');
+  f.sheets[f.resolve(f.config.lookupSheets.investment)].getRange(c.firstDataRow, c.description).setValue('Sample fund');
+  f.sheets[f.resolve(f.config.lookupSheets.expense)].getRange(c.firstDataRow, c.description).setValue('Sample appliance');
+  const record = JSON.parse(f.properties['kashlo:workspace:v1']);
+  record.gmailImports = { enabled: true, startDate: '2026-11-01', sources: [source], version: 1, triggerId: 'fictional-trigger', timeZone: 'Asia/Kolkata' };
+  f.properties['kashlo:workspace:v1'] = JSON.stringify(record);
+  const messages = [gmailAlert(fictionalCardAlert)], calls = [], triggers = [];
+  api.Gmail = { Users: { getProfile: () => ({ emailAddress: 'owner@example.test' }), Messages: {
+    list: (_, args) => { calls.push(args); return { messages: messages.map(m => ({ id: m.id })) }; },
+    get: (_, id) => messages.find(m => m.id === id)
+  } } };
+  api.ScriptApp = { newTrigger: name => {
+    const builder = { timeBased: () => builder, atHour: hour => { assert.equal(hour, 1); return builder; }, nearMinute: minute => { assert.equal(minute, 0); return builder; },
+      everyDays: days => { assert.equal(days, 1); return builder; }, inTimezone: zone => { assert.equal(zone, 'Asia/Kolkata'); return builder; },
+      create: () => { const t = { getUniqueId: () => 'new-fictional-trigger', getHandlerFunction: () => name }; triggers.push(t); return t; } }; return builder;
+  }, getProjectTriggers: () => [...triggers], deleteTrigger: t => { triggers.splice(triggers.indexOf(t), 1); } };
+  return { ...f, api, source, messages, calls, triggers };
+}
+
+test('Gmail parsers bind the amount to the transaction, never the available balance', () => {
+  const f = gmailFixture(), parsed = f.api.gmailParse_(gmailAlert(fictionalCardAlert));
+  assert.equal(parsed.amount, 125.5); assert.equal(parsed.merchant, 'Sample appliance');
+  assert.equal(parsed.date, '2026-11-18'); assert.equal(parsed.currency, 'INR'); assert.equal(parsed.channel, 'card');
+  const upi = f.api.gmailParse_(gmailAlert('Rs.25.50 is debited from your account ending 4321 towards VPA sample@upi (Sample meal) on 18-11-26.\nUPI transaction reference no.: 123456789012.'));
+  assert.equal(upi.amount, 25.5); assert.equal(upi.last4, '4321'); assert.equal(upi.channel, 'upi'); assert.equal(upi.date, '2026-11-18');
+});
+test('Gmail prefers plain MIME parts and ignores attachment bodies', () => {
+  const f = gmailFixture(), email = gmailAlert('');
+  email.payload.mimeType = 'multipart/mixed'; delete email.payload.body;
+  email.payload.parts = [gmailAlert(fictionalCardAlert).payload, { mimeType: 'text/plain', filename: 'private.txt', body: { data: Buffer.from('ignored').toString('base64url') } },
+    { mimeType: 'text/html', body: { data: Buffer.from('<b>Transaction Amount: INR 999</b>').toString('base64url') } }];
+  assert.equal(f.api.gmailParse_(email).amount, 125.5);
+  email.payload.parts = [{ mimeType: 'text/html', body: { data: Buffer.from(fictionalCardAlert.replace(/\n/g, '<br>')).toString('base64url') } }];
+  assert.equal(f.api.gmailParse_(email).amount, 125.5);
+});
+test('Gmail rejects unauthenticated, failed, ambiguous, malformed and reminder emails', () => {
+  const f = gmailFixture();
+  for (const text of [fictionalCardAlert + '\nTransaction Amount: INR 3', fictionalCardAlert.replace('125.50', '1,2'), fictionalCardAlert.replace('18-11-2026', '31-02-2026'),
+    fictionalCardAlert + '\nThis transaction failed', 'Your statement is ready. Available balance INR 100.00'])
+    assert.ok(f.api.gmailParse_(gmailAlert(text)).issue, text);
+  const email = gmailAlert(fictionalCardAlert);
+  email.payload.headers[1].value = 'mx.google.com; dmarc=pass header.from=unrelated.test';
+  assert.match(f.api.gmailParse_(email).issue, /authenticated/);
+  email.payload.headers[1].value = 'untrusted.example; dmarc=pass header.from=example.test';
+  assert.match(f.api.gmailParse_(email).issue, /authenticated/);
+});
+test('Gmail imports once, enters Review and keeps its receipt after transaction deletion', () => {
+  const f = gmailFixture(), api = f.api;
+  api.scanGmailImports({ workspaceRevision: 1 });
+  const imported = api.getData({ year: 2026 }).transactions.find(t => t.notes.includes('Added automatically from Gmail.'));
+  assert.ok(imported); assert.equal(imported.paymentDetail, 'Sample card');
+  assert.ok(imported.issues.includes('Gmail import awaiting review'));
+  api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(api.gmailRecords_(f.book).length, 1);
+  api.deleteTransaction({ type: imported.type, row: imported.row, fingerprint: imported.fingerprint, confirmed: true, workspaceRevision: 1, requestId: 'gmail_delete_fictional' });
+  api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(api.getData({ year: 2026 }).transactions.filter(t => t.notes.includes('Added automatically from Gmail.')).length, 0);
+  assert.equal(api.gmailRecords_(f.book)[0].status, 'Imported');
+});
+test('Gmail Okay accepts an imported entry without changing the amount', () => {
+  const f = gmailFixture(); f.api.scanGmailImports({ workspaceRevision: 1 });
+  const entry = f.api.getData({ year: 2026 }).transactions.find(t => t.issues.includes('Gmail import awaiting review'));
+  f.api.setReview({ ...entry, workspaceRevision: 1, requestId: 'gmail_accept_fictional', decision: 'Okay', acceptAutomatic: true, note: entry.reviewNote });
+  const updated = f.api.getData({ year: 2026 }).transactions.find(t => t.row === entry.row && t.type === entry.type);
+  assert.equal(updated.amount, 125.5); assert.ok(!updated.issues.includes('Gmail import awaiting review'));
+});
+test('Unmatched merchants and foreign currency become issues without changing totals', () => {
+  const f = gmailFixture();
+  f.messages[0] = gmailAlert(fictionalCardAlert.replace('Sample appliance', 'Unknown shop'));
+  f.messages.push(gmailAlert(fictionalCardAlert.replace('INR 125.50', 'USD 125.50'), { id: 'fictionalmail02' }));
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const issues = f.api.gmailSnapshot_(f.book).issues;
+  assert.equal(issues.length, 2); assert.match(issues[0].issue, /description/); assert.match(issues[1].issue, /currency/);
+  assert.equal(f.api.getData({ year: 2026 }).transactions.length, 1);
+});
+test('Correcting a Gmail issue uses saved descriptions and permanent receipts', () => {
+  const f = gmailFixture(); f.messages[0] = gmailAlert(fictionalCardAlert.replace('Sample appliance', 'Unknown shop'));
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const input = { requestId: 'gmail_resolve_fictional', workspaceRevision: 1, gmailMessageId: 'fictionalmail01', type: 'expense', description: 'Sample appliance', amount: '125.5', date: '2026-11-18', category: 'Food', notes: '' };
+  const result = f.api.addTransaction(input);
+  assert.equal(f.api.addTransaction(input).row, result.row);
+  assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Imported');
+  assert.throws(() => f.api.addTransaction({ ...input, requestId: 'gmail_new_resolve_fictional' }), /no longer/);
+  assert.equal(f.api.getData({ year: 2026 }).transactions.filter(t => t.notes === 'Added automatically from Gmail.').length, 1);
+});
+test('Uncertain Gmail writes are never retried and cannot be added through the issue editor', () => {
+  const f = gmailFixture(), append = f.api.appendTransaction_;
+  f.api.appendTransaction_ = () => { throw new Error('fictional interrupted write'); };
+  assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1 }), /interrupted/);
+  assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Started');
+  f.api.appendTransaction_ = append;
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.api.getData({ year: 2026 }).transactions.length, 1);
+  assert.throws(() => f.api.gmailResolution_(f.book, 'fictionalmail01'), /no longer/);
+  assert.match(f.api.gmailSnapshot_(f.book).issues[0].issue, /may have started/);
+});
+test('Gmail skips other accounts and reviews existing matching manual transactions', () => {
+  const f = gmailFixture();
+  f.messages[0] = gmailAlert(fictionalCardAlert.replace('XX4321', 'XX9876'));
+  f.api.scanGmailImports({ workspaceRevision: 1 }); assert.equal(f.api.gmailRecords_(f.book).length, 0);
+  f.messages[0] = gmailAlert(fictionalCardAlert);
+  f.api.addTransaction({ requestId: 'gmail_manual_fictional', workspaceRevision: 1, type: 'expense', description: 'Sample appliance', amount: '125.5', date: '2026-11-18', category: 'Food' });
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.match(f.api.gmailSnapshot_(f.book).issues[0].issue, /already exists/);
+});
+test('Gmail consent, identity, source selection and workspace revision are enforced', () => {
+  const f = gmailFixture();
+  assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 0 }), /Workspace settings changed/);
+  f.api.Gmail.Users.getProfile = () => ({ emailAddress: 'someone@example.test' });
+  assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1 }), /Google account/);
+  const input = { requestId: 'gmail_settings_fictional', workspaceRevision: 1, version: 1, enabled: true, startDate: '2026-11-01', sources: [f.source] };
+  assert.throws(() => f.api.saveGmailImports(input), /Google account/);
+  f.api.Gmail.Users.getProfile = () => ({ emailAddress: 'owner@example.test' });
+  assert.throws(() => f.api.saveGmailImports({ ...input, sources: [{ ...f.source, sender: 'test) OR in:anywhere' }] }), /valid alert sender/);
+  assert.throws(() => f.api.saveGmailImports({ ...input, sources: [{ ...f.source, detail: 'Not saved' }] }), /valid alert sender/);
+  assert.throws(() => f.api.saveGmailImports({ ...input, sources: [f.source, f.source] }), /one account/);
+  f.api.saveGmailImports(input); assert.equal(f.triggers.length, 1); assert.equal(f.api.gmailSettings_().version, 2);
+  f.api.saveGmailImports({ ...input, requestId: 'gmail_disable_fictional', version: 2, enabled: false });
+  assert.equal(f.triggers.length, 0); assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1 }), /Enable Gmail/);
+  assert.equal(f.getLockCount(), 0);
+});
+test('Gmail triggers ignore obsolete IDs and disabled configurations', () => {
+  const f = gmailFixture();
+  f.api.scheduledGmailImport({ triggerUid: 'obsolete' }); assert.equal(f.calls.length, 0);
+  f.api.scheduledGmailImport({ triggerUid: 'fictional-trigger' }); assert.equal(f.calls.length, 1);
+  const record = JSON.parse(f.properties['kashlo:workspace:v1']); record.gmailImports.enabled = false;
+  f.properties['kashlo:workspace:v1'] = JSON.stringify(record);
+  f.api.scheduledGmailImport({ triggerUid: 'fictional-trigger' }); assert.equal(f.calls.length, 1);
+});
+test('Gmail pagination uses a stable window and only advances after a successful page', () => {
+  const f = gmailFixture(), list = f.api.Gmail.Users.Messages.list;
+  f.api.Gmail.Users.Messages.list = (_, args) => { f.calls.push(args); return { messages: [{ id: f.messages[0].id }], nextPageToken: 'fictional-page' }; };
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const state = f.api.gmailState_(); assert.equal(state.pageToken, 'fictional-page');
+  f.api.Gmail.Users.Messages.list = (_, args) => { f.calls.push(args); throw new Error('fictional unavailable'); };
+  assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1 }), /unavailable/);
+  assert.equal(f.api.gmailState_().pageToken, state.pageToken);
+  assert.equal(f.calls[0].q, f.calls[1].q); assert.equal(f.calls[1].pageToken, 'fictional-page');
+  f.api.Gmail.Users.Messages.list = list;
+  f.api.scanGmailImports({ workspaceRevision: 1 }); assert.equal(f.api.gmailState_().pageToken, '');
+});
+test('Gmail dismissing an issue never deletes email or creates a journal entry', () => {
+  const f = gmailFixture(); f.messages[0] = gmailAlert('A format not understood');
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  f.api.dismissGmailIssue({ requestId: 'gmail_dismiss_fictional', workspaceRevision: 1, messageId: 'fictionalmail01' });
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.api.gmailSnapshot_(f.book).issueCount, 0); assert.equal(f.api.getData({ year: 2026 }).transactions.length, 1);
+  assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Ignored');
+});
+
+test('Gmail settings remain off and create no sheets or API calls for an ordinary workbook', () => {
+  const f = fixture();
+  const data = f.context.getData();
+  assert.equal(data.gmailImports.enabled, false);
+  assert.equal(data.gmailImports.issueCount, 0);
+  assert.equal(f.book.getSheetByName('Gmail Imports'), null);
+});
+test('Gmail profile saves preserve sources for the same workbook and disable them when switching', () => {
+  const f = gmailFixture();
+  prepareProfileWorkbook(f);
+  f.api.saveWorkspaceSettings(profileInput(f, { revision: 1 }));
+  assert.equal(f.api.gmailSettings_().sources[0].last4, '4321');
+  const next = 'another-fictional-workbook-000000000';
+  f.books.set(next, f.book);
+  f.api.saveWorkspaceSettings(profileInput(f, { revision: 2, workbook: next }));
+  assert.equal(f.api.gmailSettings_().enabled, false);
+});
+test('Gmail removed payment accounts are reviewed rather than silently reused', () => {
+  const f = gmailFixture();
+  f.book.getSheetByName(f.config.paymentMethodsSheet).getRange(2, 3).setValue('No');
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.match(f.api.gmailSnapshot_(f.book).issues[0].issue, /removed/);
+  assert.equal(f.api.getData({ year: 2026 }).transactions.length, 1);
+});
+test('Gmail permanent receipt row numbers survive gaps and ignored malicious spreadsheet text stays literal', () => {
+  const f = gmailFixture();
+  const richTexts = [], newRichText = f.api.SpreadsheetApp.newRichTextValue;
+  f.api.SpreadsheetApp.newRichTextValue = () => { const builder = newRichText(), set = builder.setText; builder.setText = value => { richTexts.push(value); return set.call(builder, value); }; return builder; };
+  f.messages[0] = gmailAlert(fictionalCardAlert.replace('Sample appliance', '=IMPORTXML("https://example.test", "x")'));
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const sheet = f.book.getSheetByName('Gmail Imports');
+  sheet.getRange(3, 1, 1, 11).setValues([['', '', '', '', '', '', '', '', '', '', '']]);
+  sheet.getRange(4, 1, 1, 11).setValues([['fictionalmail02', 'Issue', '', '', '', '', '', '', 'Check alert', '', '']]);
+  const record = f.api.gmailRecords_(f.book).find(r => r.id === 'fictionalmail02');
+  assert.equal(record.row, 4);
+  f.api.dismissGmailIssue({ requestId: 'gmail_gap_dismiss_fictional', workspaceRevision: 1, messageId: 'fictionalmail02' });
+  assert.equal(sheet.getRange(4, 2).getValues()[0][0], 'Ignored');
+  assert.equal(sheet.getRange(2, 5).getValues()[0][0], '=IMPORTXML("https://example.test", "x")');
+  assert.ok(richTexts.includes('=IMPORTXML("https://example.test", "x")'));
+});
+
+test('Gmail scans require the caller workspace revision and never overwrite an unrelated sheet', () => {
+  const f = gmailFixture();
+  assert.throws(() => f.api.scanGmailImports({}), /Refresh before scanning/);
+  const sheet = f.book.insertSheet('Gmail Imports');
+  sheet.getRange(1, 1).setValue('Unrelated user data');
+  const before = JSON.stringify(sheet.cells);
+  assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1 }), /unexpected layout/);
+  assert.equal(JSON.stringify(sheet.cells), before);
+});
+
+
+test('Gmail authentication checks unfold legitimate headers without combining different results', () => {
+  const f = gmailFixture(), email = gmailAlert(fictionalCardAlert);
+  email.payload.headers[1].value = 'mx.google.com;\r\n  dkim=pass;\r\n  dmarc=pass header.from=example.test';
+  assert.equal(f.api.gmailParse_(email).issue, '');
+  email.payload.headers[1].value = 'mx.google.com; dmarc=fail header.from=example.test';
+  email.payload.headers.push({ name: 'Authentication-Results', value: 'untrusted.test; dmarc=pass header.from=example.test' });
+  assert.match(f.api.gmailParse_(email).issue, /authenticated/);
+});

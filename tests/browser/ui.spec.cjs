@@ -1454,3 +1454,76 @@ test('Profile saves reporting years and the year picker contains only those choi
   await page.locator('#choiceCancel').click();
   await expect(page.locator('#content')).toContainText('Sample purchase');
 });
+
+test('Gmail imports starts disabled and saves an explicit account mapping', async ({ page }) => {
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="gmail"]').click();
+  await expect(page.locator('#gmailEnabled')).not.toBeChecked();
+  await expect(page.locator('#scanGmail')).toBeDisabled();
+  await page.locator('#addGmailSource').click();
+  await expect(page.getByRole('dialog', { name: 'Add alert source' })).toBeVisible();
+  await page.locator('#gmailMethod').selectOption('Card');
+  await page.locator('#gmailDetail').selectOption('Sample card');
+  await page.locator('#gmailSender').fill('alerts@example.test');
+  await page.locator('#gmailLast4').fill('4321');
+  await page.getByRole('button', { name: 'Add source', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'saveGmailImports').length)).toBe(1);
+  const call = await page.evaluate(() => __calls.find(c => c.method === 'saveGmailImports'));
+  expect(call.args).toMatchObject({ enabled: false, sources: [{ method: 'Card', detail: 'Sample card', sender: 'alerts@example.test', last4: '4321', channel: 'card' }] });
+});
+
+test('Gmail Review issues use the existing editor and preserve email identity on submission', async ({ page }) => {
+  await page.evaluate(({ date }) => {
+    state.data.gmailImports = { sources: [{ id: 'fictional-source', method: 'Card', detail: 'Sample card' }], issueCount: 1, issues: [
+      { id: 'fictionalmail01', status: 'Issue', source: 'fictional-source', merchant: 'Unknown shop', date, amount: 12, currency: 'USD', issue: 'Choose a saved description and category.' }
+    ] };
+  }, { date: date(16) });
+  await navigate(page, 'review');
+  await expect(page.getByRole('region', { name: 'Gmail import issues' })).toBeVisible();
+  await expect(page.locator('#reviewBadge')).toHaveText('1');
+  await page.getByRole('button', { name: 'Edit & add' }).click();
+  await expect(page.getByRole('dialog', { name: 'Correct Gmail import' })).toBeVisible();
+  await expect(page.locator('#entryDate')).toHaveValue(date(16));
+  await expect(page.locator('#entryAmount')).toHaveValue('12');
+  await expect(page.locator('#entryNotes')).toHaveValue('Added automatically from Gmail.');
+  await page.locator('#entryDescriptionTrigger').click();
+  await page.getByRole('radio', { name: 'Sample meal', exact: true }).check();
+  await page.locator('#choiceApply').click();
+  await page.getByRole('button', { name: 'Add to journal & Review' }).click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'addTransaction').length)).toBe(1);
+  const call = await page.evaluate(() => __calls.find(c => c.method === 'addTransaction'));
+  expect(call.args).toMatchObject({ gmailMessageId: 'fictionalmail01', description: 'Sample meal', amount: '12', date: date(16) });
+});
+
+test('Gmail foreign-currency issues leave amount blank and uncertain writes cannot be re-added', async ({ page }) => {
+  await page.evaluate(({ date }) => {
+    state.data.gmailImports = { sources: [], issueCount: 2, issues: [
+      { id: 'fictionalmail01', status: 'Issue', date, amount: 999, currency: 'EUR', issue: 'Different currency' },
+      { id: 'fictionalmail02', status: 'Started', issue: 'Check journals; an import may have started.' }
+    ] };
+  }, { date: date(16) });
+  await navigate(page, 'review');
+  await expect(page.locator('[data-correct-gmail]')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Edit & add' }).click();
+  await expect(page.locator('#entryAmount')).toHaveValue('');
+  await page.locator('#cancelEntry').click();
+  await page.locator('[data-dismiss-gmail="1"]').click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'dismissGmailIssue').length)).toBe(1);
+  const call = await page.evaluate(() => __calls.find(c => c.method === 'dismissGmailIssue'));
+  expect(call.args.messageId).toBe('fictionalmail02');
+});
+
+test('Removing the last Gmail source disables future scheduled imports', async ({ page }) => {
+  await page.evaluate(({ date }) => {
+    state.data.gmailImports = { enabled: true, version: 2, startDate: date, sources: [
+      { id: 'fictional-source', method: 'Card', detail: 'Sample card', sender: 'alerts@example.test', last4: '4321', channel: 'card' }
+    ] };
+  }, { date: date(1) });
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="gmail"]').click();
+  await expect(page.locator('#gmailEnabled')).toBeChecked();
+  await page.locator('[data-remove-gmail]').click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'saveGmailImports').length)).toBe(1);
+  const call = await page.evaluate(() => __calls.find(c => c.method === 'saveGmailImports'));
+  expect(call.args).toMatchObject({ enabled: false, sources: [], version: 2 });
+});

@@ -2982,6 +2982,9 @@
             else if (name === "saveWorkspaceSettings")
               runner.saveWorkspaceSettings(args);
             else if (name === "saveTransactionFormOptions") runner.saveTransactionFormOptions(args);
+            else if (name === "saveGmailImports") runner.saveGmailImports(args);
+            else if (name === "scanGmailImports") runner.scanGmailImports(args);
+            else if (name === "dismissGmailIssue") runner.dismissGmailIssue(args);
             else if (name === "saveAutomaticEntry") runner.saveAutomaticEntry(args);
             else if (name === "saveDescriptionAmounts") runner.saveDescriptionAmounts(args);
             else if (name === "addLookupOption") runner.addLookupOption(args);
@@ -4399,6 +4402,60 @@
             ' aria-describedby="formOptionHelp_' + key + '"><div><label for="formOption_' + key + '">' + label + '</label><p id="formOptionHelp_' + key + '">' + help + '</p></div></div>').join('') +
           '<div class="modal-footer"><button class="button" id="saveTransactionFormOptions"' + (!loaded() ? ' disabled' : '') + '>Save options</button></div></form></div>';
       }
+      function gmailManager() {
+        const config = state.data?.gmailImports || { sources: [] };
+        return '<section class="card"><div class="cardhead"><div><h2>Gmail imports</h2><p>Read transaction alerts from your own Gmail account. Imports appear in Review.</p></div><button class="button" id="addGmailSource">Add alert source</button></div>' +
+          '<p>Choose which saved account/app each alert belongs to. A UPI bank alert often cannot identify the app used. Only confirmed card and UPI debit formats can be added automatically; other formats need correction in Review.</p>' +
+          '<p>Gmail access is read-only. Kashlo does not send, delete or mark emails as read. Full email bodies are not stored in the workbook.</p>' +
+          '<form id="gmailSettings" aria-label="Gmail import settings"><div class="formgrid"><div class="field"><label for="gmailStart">Import alerts received from</label><input id="gmailStart" type="date" required value="' + esc(config.startDate || settings()?.defaultDate) + '"></div>' +
+          '<div class="form-option"><input type="checkbox" id="gmailEnabled"' + (config.enabled ? ' checked' : '') + '><label for="gmailEnabled">Enable daily imports around 1 AM</label></div></div>' +
+          '<p>Uses your profile time zone. Google may run the scan about 15 minutes before or after 1 AM. Saving enabled settings requires Gmail and trigger permissions.</p>' +
+          '<div class="modal-footer"><button class="button" id="saveGmailSettings">Save import settings</button><button type="button" class="button outline" id="scanGmail"' + (!config.enabled ? ' disabled' : '') + '>Scan now</button></div></form>' +
+          (config.scheduledTimeZone ? '<p>Scheduled time zone: ' + esc(config.scheduledTimeZone) + '. Save these settings again after changing your profile time zone.</p>' : '') +
+          (config.lastRun ? '<p>Last scan: ' + esc(config.lastRun) + '</p>' : '') +
+          (config.more ? '<p class="notice">More alerts are waiting. Scan now to continue, or let the next daily scan continue.</p>' : '') +
+          (config.error ? '<p class="notice warning">' + esc(config.error) + '</p>' : '') +
+          '<h3>Enabled alert sources</h3>' + (config.sources.length ? config.sources.map((source, i) =>
+            '<article class="reviewitem"><div><h3>' + esc(source.method + ' · ' + source.detail) + '</h3><p>' + esc(source.sender + ' · ending ' + source.last4 + ' · ' + source.channel) + '</p></div><button class="button outline" data-remove-gmail="' + i + '">Remove source</button></article>').join('') : '<p>No sources yet. Add a bank alert sender and the last four digits of the account/card.</p>') + '</section>';
+      }
+      function gmailSettingsPayload() {
+        const config = state.data?.gmailImports || { sources: [], version: 0 };
+        return { enabled: $("#gmailEnabled")?.checked ?? config.enabled ?? false,
+          startDate: $("#gmailStart")?.value || config.startDate || settings().defaultDate,
+          sources: config.sources, version: config.version || 0, requestId: id() };
+      }
+      function openGmailSource() {
+        const payload = gmailSettingsPayload();
+        showModalContent('<dialog class="modal" aria-labelledby="gmailSourceTitle"><div class="modal-head"><h2 id="gmailSourceTitle">Add alert source</h2><button class="close" aria-label="Close dialog">×</button></div><form id="gmailSourceForm" aria-labelledby="gmailSourceTitle"><div class="formgrid">' +
+          '<div class="field"><label for="gmailMethod">Payment method</label><select id="gmailMethod" required>' + selectOptions(Object.keys(state.data.paymentOptions || {}).filter(method => state.data.paymentOptions[method].length), '') + '</select></div>' +
+          '<div class="field"><label for="gmailDetail">Account / app</label><select id="gmailDetail" required></select></div>' +
+          '<div class="field full"><label for="gmailSender">Bank alert sender email</label><input id="gmailSender" type="email" maxlength="160" required autocomplete="off" autocapitalize="none" spellcheck="false"><small>Copy the actual sender address from a genuine transaction alert, not the display name.</small></div>' +
+          '<div class="field"><label for="gmailLast4">Last four digits</label><input id="gmailLast4" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required autocomplete="off"><small>Account/card suffix shown in the alert. Never enter the full number.</small></div>' +
+          '<div class="field"><label for="gmailChannel">Alert type</label><select id="gmailChannel">' + selectOptions(['card','upi','bank'], 'card') + '</select></div></div>' +
+          '<p>Bank formats vary. Unsupported alerts go to Review without changing your totals. One alert source can map to one saved account/app.</p>' +
+          '<div class="modal-footer"><button type="button" class="button outline" id="cancelGmailSource">Cancel</button><button class="button">Add source</button></div></form></dialog>');
+        const close = () => closeModal();
+        $(".close").onclick = close; $("#cancelGmailSource").onclick = close;
+        const populate = () => { $("#gmailDetail").innerHTML = selectOptions(state.data.paymentOptions[$("#gmailMethod").value] || [], ''); };
+        $("#gmailMethod").onchange = populate; populate();
+        $("#gmailSourceForm").onsubmit = event => {
+          event.preventDefault();
+          if (!event.target.reportValidity()) return;
+          const source = { method: $("#gmailMethod").value, detail: $("#gmailDetail").value,
+            sender: $("#gmailSender").value, last4: $("#gmailLast4").value, channel: $("#gmailChannel").value };
+          return queueChange('saveGmailImports', { ...payload, sources: [...payload.sources, source] }, 'Save Gmail alert source');
+        };
+      }
+      function gmailReviewIssues() {
+        const config = state.data?.gmailImports;
+        if (!config?.issueCount) return '';
+        return '<section class="card" aria-label="Gmail import issues" style="margin-bottom:23px"><h2>Gmail alerts needing attention</h2><p>These alerts are not included in totals. Issues from all years appear here. Correct an alert to add it, or dismiss it to keep it out.</p>' +
+          config.issues.map((issue, index) => '<article class="reviewitem"><div><h3>' + esc(issue.merchant || 'Unrecognized alert') + '</h3><p>' + esc([issue.date, issue.amount ? issue.currency + ' ' + issue.amount : '', issue.issue].filter(Boolean).join(' · ')) +
+            '</p><a href="https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(issue.id) + '" target="_blank" rel="noopener">Open original email ↗</a></div><div class="reviewactions">' +
+            (issue.status === 'Issue' ? '<button class="button light" data-correct-gmail="' + index + '">Edit &amp; add</button>' : '') + '<button class="button outline" data-dismiss-gmail="' + index + '">Dismiss alert</button></div></article>').join('') +
+          (config.issueCount > config.issues.length ? '<p>Showing the first 100 issues. Resolve these to see the remaining alerts.</p>' : '') + '</section>';
+      }
+
       function manage() {
         const tabs =
           '<div class="tabs" style="flex-wrap:wrap" role="group" aria-label="Manage section">' +
@@ -4409,6 +4466,7 @@
             ["groups", "Expense groups"],
             ["automatic", "Automatic entries"],
             ["form", "Transaction form"],
+            ["gmail", "Gmail imports"],
           ]
             .map(
               ([key, label]) =>
@@ -4426,7 +4484,8 @@
           "</div>";
         return (
           tabs +
-          (state.manageSection === "form" ? transactionFormManager() :
+          (state.manageSection === "gmail" ? gmailManager() :
+            state.manageSection === "form" ? transactionFormManager() :
             state.manageSection === "automatic" ? automaticManager() :
             state.manageSection === "payments" ? payments() :
             state.manageSection === "groups" ? groupManager() : lookupManager())
@@ -5161,6 +5220,7 @@
         (entry.issues || []).some(issue => /duplicate/i.test(issue));
       function reviewIssueHelp(issue) {
         const text = String(issue).toLowerCase();
+        if (text.includes('gmail')) return 'This transaction was added from a Gmail alert. Check its details, then choose Okay, edit it, or delete it.';
         if (text.includes('automatic')) return 'This transaction was added from an automatic schedule. Check its details, then choose Okay, edit it, or delete it.';
         if (text.includes('description')) return 'Enter a description for this transaction.';
         if (text.includes('category')) return 'Choose the correct category for this transaction.';
@@ -5186,7 +5246,7 @@
         });
         // A row with another issue may also be shown inside a pending duplicate group.
         const grouped = new Set([...groups.values()].flat().map(entry => entry.type + ':' + entry.row));
-        const automatic = corrections.filter(entry => !grouped.has(entry.type + ":" + entry.row) && entry.issues.includes("Automatic entry awaiting review"));
+        const automatic = corrections.filter(entry => !grouped.has(entry.type + ":" + entry.row) && entry.issues.some(issue => ["Automatic entry awaiting review", "Gmail import awaiting review"].includes(issue)));
         return { automatic, groups: [...groups.values()].map(entries => entries.slice().sort((a,b) => a.row - b.row)),
           corrections: corrections.filter(entry => !grouped.has(entry.type + ':' + entry.row) && !automatic.includes(entry)) };
       }
@@ -5210,7 +5270,7 @@
             (t.reviewNote ? '<p>Review note: ' + esc(t.reviewNote) + '</p>' : '') +
             (context ? '<p>Shown for comparison with the entries needing review.</p>' : '') +
             '</div>' + (context ? '' : '<div class="reviewactions">' +
-              ((t.issues || []).includes("Automatic entry awaiting review") ? '<button class="button light" data-auto-okay="' + i + '">✓ Okay</button><button class="button outline" data-delete="' + i + '">Delete transaction</button>' : '') + '<button class="button outline" data-correct="' + i + '">Correct transaction</button>' +
+              ((t.issues || []).some(issue => ["Automatic entry awaiting review", "Gmail import awaiting review"].includes(issue)) ? '<button class="button light" data-auto-okay="' + i + '">✓ Okay</button><button class="button outline" data-delete="' + i + '">Delete transaction</button>' : '') + '<button class="button outline" data-correct="' + i + '">Correct transaction</button>' +
               (duplicate && deletable && pendingReviewDuplicate(t) ? '<button class="button danger" data-delete="' + i + '">Delete duplicate</button>' : '') + '</div>') + '</article>';
         };
         const queueIsClear = loaded() && !flagged.length;
@@ -5231,7 +5291,7 @@
               group.map(entry => rowMarkup(entry, true, group.length > 1)).join('') + '</section>';
           });
         }
-        if (sections.automatic.length) output += '<section aria-label="Automatic entries to review"><h3 class="review-section-title">Automatic entries</h3><p>These transactions have been added from your automatic schedules. Check each entry, then accept, edit, or delete it.</p>' +
+        if (sections.automatic.length) output += '<section aria-label="Automatic entries to review"><h3 class="review-section-title">Automatic entries</h3><p>These transactions were added from automatic schedules or Gmail alerts. Check each entry, then accept, edit, or delete it.</p>' +
           sections.automatic.map(entry => rowMarkup(entry)).join('') + '</section>';
         if (sections.corrections.length) output += '<section aria-label="Transactions needing correction"><h3 class="review-section-title">Needs correction <span class="pill red">' + sections.corrections.length + '</span></h3><p class="review-section-help">Fix the details below to clear these issues. Accepting a duplicate warning does not resolve missing or invalid information.</p>' +
           sections.corrections.map(entry => rowMarkup(entry)).join('') + '</section>';
@@ -5262,7 +5322,7 @@
               '</td><td><select class="period group-status" data-group-index="' + index + '" aria-label="Status for expense group ' + esc(name) + '">' +
               selectOptions(settings()?.groupStatuses || ["Not started", "In progress", "Completed"], groupStatus(name)) + '</select></td></tr>').join('') +
             '</tbody></table></div>' : '<p>No expense groups yet. Add one in Manage → Expense groups.</p>') + '</section></div>';
-        return output;
+        return gmailReviewIssues() + output;
       }
       function viewContent(flagged) {
         return state.view === "profile"
@@ -5397,7 +5457,7 @@
         ) {
           $("#reviewBadge").textContent = rows().filter(
             (entry) => entry.issues.length,
-          ).length;
+          ).length + (state.data?.gmailImports?.issueCount || 0);
           bindContent([], true);
           return;
         }
@@ -5439,7 +5499,7 @@
           isGroupDashboard();
         // The badge counts records with issues rather than individual issues.
         $("#reviewBadge").textContent = loaded()
-          ? rows().filter((t) => t.issues.length).length
+          ? rows().filter((t) => t.issues.length).length + (state.data?.gmailImports?.issueCount || 0)
           : "—";
         $("#newButton").disabled = state.setupRequired;
         document
@@ -5488,6 +5548,36 @@
             state.manageSection = button.dataset.manage;
             state.lookupSearch = "";
             render();
+          };
+        });
+        if (state.view === "payments" && state.manageSection === "gmail") {
+          $("#addGmailSource").onclick = openGmailSource;
+          $("#gmailSettings").onsubmit = event => {
+            event.preventDefault();
+            if (!event.target.reportValidity()) return;
+            $("#saveGmailSettings").disabled = true;
+            return queueChange('saveGmailImports', gmailSettingsPayload(), 'Save Gmail import settings', { close: false });
+          };
+          $("#scanGmail").onclick = () => {
+            $("#scanGmail").disabled = true;
+            return queueChange('scanGmailImports', { requestId: id() }, 'Scan Gmail alerts', { close: false });
+          };
+          document.querySelectorAll('[data-remove-gmail]').forEach(button => {
+            button.onclick = () => {
+              button.disabled = true;
+              const payload = gmailSettingsPayload();
+              const sources = payload.sources.filter((_, i) => i !== Number(button.dataset.removeGmail));
+              return queueChange('saveGmailImports', { ...payload, enabled: payload.enabled && sources.length > 0, sources }, 'Remove Gmail source', { close: false });
+            };
+          });
+        }
+        document.querySelectorAll('[data-correct-gmail]').forEach(button => {
+          button.onclick = () => openEntry(null, null, state.data.gmailImports.issues[Number(button.dataset.correctGmail)]);
+        });
+        document.querySelectorAll('[data-dismiss-gmail]').forEach(button => {
+          button.onclick = () => {
+            button.disabled = true;
+            return queueChange('dismissGmailIssue', { messageId: state.data.gmailImports.issues[Number(button.dataset.dismissGmail)].id, requestId: id() }, 'Dismiss Gmail alert', { close: false });
           };
         });
         if (state.view === "payments" && state.manageSection === "form") {
@@ -6026,11 +6116,11 @@
       // Build the add-transaction dialog using current lookup data.
       // New entries start with a blank required date; corrections retain their recorded date.
       // Saving is disabled before data has loaded. The server performs the final input validation.
-      function openEntry(transaction = null, queuedJob = null) {
+      function openEntry(transaction = null, queuedJob = null, importIssue = null) {
         if (state.saveBusy) return;
         const isConnected = loaded();
         // Historical edits and rejected drafts always expose their recorded fields.
-        const formOptions = transaction || queuedJob ? { payments: true, groups: true, notes: true } : transactionFormOptions();
+        const formOptions = transaction || queuedJob || importIssue ? { payments: true, groups: true, notes: true } : transactionFormOptions();
         showModalContent(
           '<dialog class="modal" aria-labelledby="entryTitle"><div class="modal-head"><h2 id="entryTitle">A new entry.</h2><button class="close" aria-label="Close dialog">×</button></div>' +
           (!isConnected
@@ -6309,6 +6399,8 @@
             submitted = true;
             $("#saveEntry").disabled = true;
             closeModal();
+            if (importIssue) payload.gmailMessageId = importIssue.id;
+            if (queuedJob?.payload.gmailMessageId) payload.gmailMessageId = queuedJob.payload.gmailMessageId;
             enqueueTransaction(payload, queuedJob);
             return;
           }
@@ -6334,6 +6426,25 @@
           $("#entryPaymentDetail").value = draft.paymentDetail;
           $("#formError").textContent = queuedJob.error;
           $("#saveEntry").textContent = "Retry corrected entry";
+          populateDescriptions();
+        }
+        if (importIssue) {
+          $("#entryTitle").textContent = "Correct Gmail import";
+          $("#entryType").value = importIssue.type || "expense";
+          $("#entryType").onchange();
+          $("#entryDate").value = importIssue.date || "";
+          $("#entryDescription").value = importIssue.description || "";
+          const mapping = (state.data.mappings[$("#entryType").value] || []).find(m => m.description === importIssue.description);
+          $("#entryCategory").value = mapping?.category || "";
+          $("#entryAmount").value = importIssue.currency === settings().currency ? importIssue.amount : "";
+          $("#entryNotes").value = "Added automatically from Gmail.";
+          const source = state.data.gmailImports.sources.find(source => source.id === importIssue.source);
+          if (source && (settings().paymentMethods || []).includes(source.method)) {
+            $("#entryPaymentMethod").value = source.method; populatePayment();
+            $("#entryPaymentDetail").value = source.detail;
+          }
+          $("#formError").textContent = importIssue.issue;
+          $("#saveEntry").textContent = "Add to journal & Review";
           populateDescriptions();
         }
         $("#notesField").hidden = !formOptions.notes;
