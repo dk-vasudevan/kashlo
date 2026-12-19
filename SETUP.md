@@ -51,11 +51,11 @@ Keep **Only myself** selected. Your friend should create their own private app r
 | **Currency code**  | Your currency code, such as `INR`, `USD`, or `EUR`.                                                     |
 | **Locale**         | How dates and numbers are displayed. For example, `en-IN` for Indian English or `en-US` for US English. |
 | **Time zone**      | The time zone for your records, such as `Asia/Kolkata`.                                                 |
-| **Year**           | The calendar year you want to track. The current year is suggested.                                     |
+| **Reporting years** | Years to show in reports, separated by commas. Add another year here when needed. |
 
 Your Google account is detected automatically. You cannot change it in the profile.
 
-Choose **Validate & connect workbook**. Kashlo prepares the template’s tab names and dashboard dates for your chosen year. When the empty dashboard appears, your connection is ready.
+Choose **Validate & connect workbook**. Kashlo prepares shared journal tabs that work across years. The app opens the current year, based on your workbook time zone, when it is in Reporting years; otherwise it opens your latest listed year. When the empty dashboard appears, your connection is ready.
 
 **Keep these two URLs separate:**
 
@@ -69,12 +69,12 @@ Choose **Validate & connect workbook**. Kashlo prepares the template’s tab nam
 1. Click **Add transaction**.
 2. Choose **expense**, **income**, or **investment**.
 3. Choose the transaction’s date. It starts blank so you can enter the correct day.
-4. Enter a description and an amount greater than zero, then choose the category. This applies to expenses, income, and investments. For new entries, an exact known description selects its journal and category automatically. Suggestions include descriptions from all journals. If a description belongs to multiple journals, Kashlo uses the current journal when it has a match. If the matches are only in other journals, choose the journal yourself. Editing an existing entry keeps journal changes manual.
+4. Click **Choose a description**, search your saved descriptions, select one, then click **Apply selection**. Full-word searches still show matching choices. To use a new description, add it first in **Manage → Descriptions**. Kashlo uses the saved spelling and fills its journal and category for new entries. Then enter an amount greater than zero and check the category. Editing an existing entry keeps journal changes manual.
    To add several costs together, choose **Calculator** below Amount. Enter a calculation such as `1 + 3 + 5`, tap **=**, then choose **Use amount only**, or **Use amount + calculation in notes** to also append the calculation and result to Notes. Existing notes are kept. You can also use subtraction, multiplication, division, and brackets. Results round to two decimal places and must be greater than zero. **Close** keeps the original amount. When editing a transaction, the calculator starts with the current Amount value.
 5. For an expense, optionally choose an **expense group**. For an expense or investment, optionally record how you paid.
 6. Click **Save to Google Sheet**. The form closes and **Background saves** shows its progress. You can click **Add transaction** straight away to enter another one. Confirmed entries appear under their recorded month.
 
-Keep this tab open until all saves are confirmed. Pending and unconfirmed details are kept only in the current tab; closing the browser or a phone terminating it can lose them. If a save needs attention, choose **Review save**. A rejected entry can be corrected and retried with its details restored. If the result is uncertain, check the sheet before entering it again; retry protection prevents an uncertain write from being automatically repeated. **Dismiss notice** only hides the notice and never deletes or cancels a sheet entry. Edits, confirmed deletions, Manage changes, monthly schedules, and Review decisions and statuses use the same queue. Confirmation is still required for deletion. You can start another task while a previous change saves. Failed or conflicting changes stay under **Review save** instead of being automatically repeated. Changing the connected workbook waits until unconfirmed saves are reviewed or dismissed.
+Keep this tab open until all saves are confirmed. Pending and unconfirmed details are kept only in the current tab; closing the browser or a phone terminating it can lose them. If a save needs attention, choose **Review save**. A rejected entry can be corrected and retried with its details restored. If the result is uncertain, check the sheet before entering it again; retry protection prevents an uncertain write from being automatically repeated. **Dismiss notice** only hides the notice and never deletes or cancels a sheet entry. Edits, confirmed deletions, Manage changes, automatic schedules, and Review decisions and statuses use the same queue. Confirmation is still required for deletion. You can start another task while a previous change saves. Failed or conflicting changes stay under **Review save** instead of being automatically repeated. Changing the connected workbook waits until unconfirmed saves are reviewed or dismissed.
 
 You are ready to use Kashlo. Open your bookmarked app for daily use; you do not need to open Apps Script again unless updating the app.
 
@@ -103,17 +103,17 @@ For **Custom dates**:
 
 Closing the calendar with **×** cancels an unconfirmed choice. **Reset**, followed by the calendar checkmark, clears that date. If you move From past the existing To, choose To again.
 
-**Clear filters** returns to the selected month with all journal types. Lists show 25 records per page; search covers all matching records, including other pages. These extra filters are only on Transactions; Investments keeps its monthly view.
+**Clear filters** returns to the selected month with all journal types. Search and filters use the selected year. Lists show 25 records per page; search covers all matching records, including other pages. These extra filters are only on Transactions.
 
 ### Edit or delete an entry
 
-Use **Edit** or **Delete** beside an entry on Overview, Transactions, or Investments. On a phone, tap **Details** first.
+Use **Edit** or **Delete** beside an entry in **Transactions**. On a phone, tap **Details** first.
 
 To edit several entries, tick their checkboxes and choose **Edit selected**. Check only the fields you want to change, enter their new values, then choose **Review changes → Confirm changes**. Selections on other pages are included. Payment changes replace both the method and account/app; an account/app is optional. Use **Clear payment details**, **Clear expense group**, or **Clear notes** to remove those values explicitly. Unchecked fields stay unchanged.
 
 Description and category edits require a selection from one journal. **Update Description** applies the same name to every selected entry. It starts with the existing description when all selected entries share it. Type to find a saved description from that journal, or clear the field to see all saved choices. It keeps each recorded category unless you also check **Update Category**; saved description lists are not renamed by this action. Names already saved in another journal are rejected. Expense groups apply to expenses only, and payment fields apply to expenses and investments. An amount or date change applies the same new value to every selected transaction; the preview shows the selected total before and after an amount change. Individual **Edit** buttons still edit only that transaction.
 
-To delete several entries, tick their checkboxes on Overview, Transactions, or Investments, then choose **Delete selected**. **Select this page** selects only the visible page. Selections stay when moving between pages (up to 500 entries) and reset when changing views or filters, or refreshing. Review the confirmation list before deleting; all selected entries are permanently removed from the sheet.
+To delete several entries, tick their checkboxes in **Transactions**, then choose **Delete selected**. **Select this page** selects only the visible page. Selections stay when moving between pages (up to 500 entries) and reset when changing views or filters, or refreshing. Review the confirmation list before deleting; all selected entries are permanently removed from the sheet.
 
 **Edit** opens the saved entry. Change it and save, or cancel to keep it as it is. To move an expense to Investments (or an investment to Expenses), change **Journal**, choose a category for that journal, and click **Move transaction**. Moving to Investments clears the expense group. Income entries stay in Income. **Delete** asks for confirmation; confirming removes that entry from your Google Sheet and totals.
 
@@ -145,9 +145,13 @@ Editing descriptions updates reusable choices for future entries. Renaming a cat
 
 Select a saved group when adding an expense. **Dashboards → Expense groups → Manage groups** takes you to the same Manage section. Creating a group does not add an expense. Income and investments do not use expense groups.
 
+### Collapse the desktop menu
+
+Click **Collapse sidebar** in the left sidebar to show navigation icons and give the page more room. Hover over an icon to see its name. The link icon opens your Google Sheet, and your initials open Profile & settings. Click the arrow again to expand the menu. Your browser remembers this preference when storage is available. On a phone, use the existing menu button.
+
 ### Read your dashboards
 
-**Overview** shows the selected month’s recorded income, expenses, investment contributions, and surplus/shortfall. A shortfall appears red; a surplus appears green. It also shows recent activity and annual totals.
+**Overview** shows the selected month’s recorded income, expenses, investment contributions, and surplus/shortfall. A shortfall appears red; a surplus appears green. It shows the latest five transactions for the selected month, followed by up to three latest transactions for each payment method used that month. Custom methods and payments with no recorded method are included. The compact Recent activity list shows description, date, amount, and category. Each payment-method list omits the repeated method column; Cash and Not recorded also omit account / app. On wide screens, cash flow, the three financial summaries, and Recent activity share one row. They stack on phones. To edit, delete, or select entries, open **Transactions**. Annual totals remain below the charts.
 
 **Dashboards** contains **Expense groups**, **Spending insights**, and **Cash flow**. Expense-group totals cover all months. Spending insights and Cash flow use their month selector.
 
@@ -169,7 +173,7 @@ Other problems, such as a missing category, still need correction even after Oka
 
 ### Mark a month complete
 
-Open **Review**, scroll below the flagged entries to **Monthly completeness**, and choose the status beside each month. Mark a month **Complete** after checking that all its transactions have been entered.
+Select the year, open **Review**, scroll below the flagged entries to **Monthly completeness**, and choose the status beside each month. Mark a month **Complete** after checking that all its transactions have been entered.
 
 ### Use Kashlo on your phone and refresh data
 
@@ -183,7 +187,7 @@ Tap **Refresh**, or scroll to the top and pull down until **Release to refresh**
 
 On a computer, click your avatar/name at the bottom of the sidebar. On a phone, use the profile icon beside the logo. Open **Profile & settings** to update your name, workspace label, and preferences.
 
-Currency changes how amounts look in the app; it does not convert money or change sheet number formats. Time zone changes apply to the workbook. The year stays fixed after connection. Refresh other open app tabs after changing settings.
+Currency changes how amounts look in the app; it does not convert money or change sheet number formats. Time zone changes apply to the workbook. Set **Reporting years** here using a comma-separated list. Only those years appear in report year selectors. Removing a year hides it without deleting its transactions. Your profile and saved choices are shared across years. Refresh other open app tabs after changing settings.
 
 ## Update your app
 
@@ -194,7 +198,7 @@ Your copied app is a snapshot. It does not automatically receive later updates. 
 3. Choose **Deploy → Manage deployments**.
 4. Select your existing web app and click the **pencil** to edit it.
 5. Under **Version**, choose **New version**. Add a description and click **Deploy**.
-6. Reload your bookmarked app URL. Keep the same workbook and year to retain your records.
+6. Reload your bookmarked app URL. Keep the same workbook to retain your records and saved choices.
 
 You do not need to copy a new workbook for an ordinary app update. If the welcome screen appears after an older-version upgrade, connect your existing Kashlo sheet. Profile preference changes do not require deployment.
 
@@ -217,7 +221,9 @@ After replacing the files, continue with **Deploy → Manage deployments → pen
 
 ## Start another year
 
-Repeat the setup with a **fresh copy of the empty shared template**, a new private app deployment, and the new year. The app code comes with the new copy, so no code copying is needed. Keep the earlier workbook and app for historical records. Transactions, custom descriptions, payment accounts/apps, expense groups, and review statuses are not copied forward automatically.
+Keep using the **same workbook and app**. New transactions can have dates in the new year, and automatic schedules continue unless paused or ended. Add the new year in **Profile & settings → Reporting years**. The app opens the current year when listed, or your latest listed year otherwise. Click the year beside the heading to switch between your saved years. Descriptions, saved amounts, payment accounts/apps, and expense groups remain available. Each year has separate monthly review statuses, starting as **Not started**. Group totals cover all years; choose a year to view its group transactions.
+
+When upgrading an older version, the first refresh creates a private backup named **Kashlo backup before multi-year upgrade** if the workbook contains transactions. It renames the existing journal/report tabs without copying their rows, imports the old monthly review decisions into one shared **Month Review** sheet, and updates generated date/formula settings. The upgrade is recorded once and resumes safely after an interruption. In the native Google Sheet, change **Dashboard → Selected month** to view another month/year; edit monthly statuses in **Month Review**. If multiple old yearly journals exist, the app stops rather than merging them automatically.
 
 ## If something goes wrong
 
@@ -238,13 +244,13 @@ Keep your own workbook private. To invite someone else to use Kashlo, share the 
 For developers and custom workbook layouts, see [DEVELOPMENT.md](DEVELOPMENT.md). Google’s references: [web app deployment](https://developers.google.com/apps-script/guides/web), [copied bound scripts](https://developers.google.com/apps-script/guides/bound), and [updating deployments](https://developers.google.com/apps-script/concepts/deployments).
 
 
-## Monthly automatic entries
+## Automatic entries
 
-Open **Manage → Automatic entries**, click **Add monthly entry**, and choose a journal and description. Enter the amount, category, and first due date. Payment details, expense group, and notes are optional. Choose **Save monthly entry**.
+Open **Manage → Automatic entries**, click **Add automatic entry**, and choose a journal and description. Enter the amount, category, first due date, and **Repeat** frequency. Payment details, expense group, and notes are optional. Choose **Save automatic entry**.
 
-The first due date sets the day for each month. A schedule starting on the 31st uses the last day of shorter months. Choosing a past date also adds missed months from that date through today, within your workbook year. Kashlo checks schedules when opened or refreshed. It records transactions in your workbook and asks you to review them.
+Choose **Weekly**, **Every two weeks**, **Every four weeks**, **Monthly**, **Every two months**, **Quarterly**, or **Yearly**. For another interval, choose **Custom interval**, enter a whole number from 1 to 120, and choose **Weeks** or **Months**. Four weeks means exactly 28 days, so it can fall on different calendar dates. Month-based schedules keep the original day: a monthly schedule starting on the 31st uses the last day of shorter months and returns to the 31st afterward. Choosing a past first due date adds missed due dates through today, including across year boundaries. Existing schedules remain monthly unless you edit their frequency. Schedules keep running in the same workbook across years. Leave **End date** blank to continue, or choose a final date (inclusive). A yearly schedule starting on 29 February uses 28 February in non-leap years and returns to 29 February in leap years. Kashlo checks schedules when opened or refreshed. It records transactions in your workbook and asks you to review them.
 
-Open **Review → Automatic entries** to accept with **Okay**, edit with **Correct transaction**, or delete a recorded transaction after confirmation. Deleting an entry keeps it from being added again for the same scheduled month. Pause or remove a schedule in Manage to stop future entries. Removing a schedule keeps entries already recorded. Edits affect future unrecorded occurrences.
+Open **Review → Automatic entries** to accept with **Okay**, edit with **Correct transaction**, or delete a recorded transaction after confirmation. Deleting an entry keeps it from being added again for the same scheduled date. Pause or remove a schedule in Manage to stop future entries. Removing a schedule keeps entries already recorded. Editing a schedule keeps recorded transactions. Due dates without a previous occurrence receipt follow the updated schedule; choosing a past first due date can add missed entries.
 
 If an automatic write is interrupted, Kashlo keeps its occurrence receipt and displays a warning in Review and Manage. Check the journal before entering that occurrence manually. Refresh again if the app says more entries remain due.
 

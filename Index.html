@@ -281,6 +281,43 @@
       .pull-refresh {
         display: none;
       }
+      .sidebar-toggle {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 44px;
+        margin-bottom: 22px;
+        font-size: 11px;
+      }
+      .sidebar-toggle svg, .nav svg { flex-shrink: 0; }
+      .sheet-icon { display: none; }
+      @media (min-width: 761px) {
+        .app.sidebar-collapsed { grid-template-columns: 80px minmax(0, 1fr); }
+        .sidebar-collapsed .sidebar { padding: 24px 12px; }
+        .sidebar-collapsed .brand { padding: 0; justify-content: center; }
+        .sidebar-collapsed .brand-name,
+        .sidebar-collapsed .brand-tagline,
+        .sidebar-collapsed .navlabel,
+        .sidebar-collapsed .nav-text,
+        .sidebar-collapsed .nav .badge,
+        .sidebar-collapsed .sidebar-toggle span,
+        .sidebar-collapsed .source strong,
+        .sidebar-collapsed .source p,
+        .sidebar-collapsed .sheet-link-text,
+        .sidebar-collapsed .profile > span:last-child { display: none; }
+        .sidebar-collapsed .sidebar-toggle { margin-top: 22px; padding: 10px; }
+        .sidebar-collapsed .sidebar-toggle svg { transform: rotate(180deg); }
+        .sidebar-collapsed .nav button { justify-content: center; min-height: 48px; padding: 12px; }
+        .sidebar-collapsed .source { padding: 0; border: 0; background: transparent; }
+        .sidebar-collapsed .source a { display: grid; place-items: center; min-height: 44px; border-radius: 11px; }
+        .sidebar-collapsed .source a:hover { background: #202627; }
+        .sidebar-collapsed .sheet-icon { display: block; }
+        .sidebar-collapsed .profile { justify-content: center; padding: 6px 0; min-height: 44px; }
+      }
+      @media (max-width: 760px) {
+        .sidebar-toggle { display: none; }
+      }
       .settings-grid {
         display: grid;
         grid-template-columns: 1fr 1.2fr;
@@ -432,6 +469,8 @@
         letter-spacing: -1.7px;
         margin: 0 0 11px;
       }
+      .period-controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+      #reportYearTrigger { min-width: 90px; }
       .period {
         background: #1d2221;
         border: 1px solid #39413b;
@@ -508,18 +547,27 @@
       }
       .dashboard-hero {
         display: grid;
-        grid-template-columns: 1.55fr 1fr;
-        gap: 19px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 15px;
         margin-bottom: 18px;
       }
+      .dashboard-hero > .overview-metrics {
+        grid-template-columns: minmax(0, 1fr);
+        margin-bottom: 0;
+        gap: 10px;
+      }
+      .dashboard-hero > .overview-metrics .metric { padding: 13px 18px; }
+      .dashboard-hero > .overview-metrics .metrichead { margin-bottom: 6px; }
+      .dashboard-hero > .overview-metrics .metric strong { font-size: 24px; }
+      .dashboard-hero > .overview-metrics .metric small { margin-top: 6px; }
       .flow-vault {
-        min-height: 268px;
+        min-height: 220px;
         position: relative;
         overflow: hidden;
         display: flex;
         flex-direction: column;
         justify-content: center;
-        padding: 30px;
+        padding: 23px;
         border: 1px solid #404c37;
         border-radius: 24px;
         background: #202b1d;
@@ -537,7 +585,7 @@
       .flow-copy {
         position: relative;
         z-index: 1;
-        max-width: 74%;
+        max-width: 100%;
       }
       .flow-label {
         color: #bdc7b7;
@@ -547,7 +595,7 @@
       }
       .flow-amount {
         display: block;
-        font-size: clamp(29px, 3.5vw, 51px);
+        font-size: clamp(1.75rem, 1.3rem + 1vw, 2.25rem);
         font-weight: 620;
         letter-spacing: -2px;
         line-height: 1.15;
@@ -592,12 +640,11 @@
       }
       .flow-art {
         position: absolute;
-        right: 17px;
-        top: 50%;
-        width: 160px;
-        height: 160px;
-        transform: translateY(-50%);
-        opacity: 0.82;
+        right: -25px;
+        bottom: -25px;
+        width: 130px;
+        height: 130px;
+        opacity: 0.35;
         pointer-events: none;
       }
       .flow-coin {
@@ -659,86 +706,6 @@
           transform: scale(1.12);
         }
       }
-      .momentum-card {
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 17px;
-        padding: 25px;
-      }
-      .momentum-top {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 13px;
-      }
-      .momentum-top h2 {
-        font-size: 17px;
-        font-weight: 600;
-        letter-spacing: -0.4px;
-        margin: 6px 0 0;
-      }
-      .momentum-top .eyebrow {
-        font-size: 8px;
-        color: #b3a0df;
-        margin: 0;
-      }
-      .checkpoint-ring {
-        width: 58px;
-        height: 58px;
-        padding: 4px;
-        border-radius: 50%;
-        background: conic-gradient(#b6a0f4 var(--progress), #303036 0);
-        flex-shrink: 0;
-      }
-      .checkpoint-ring span {
-        display: grid;
-        place-items: center;
-        width: 100%;
-        height: 100%;
-        border-radius: 50%;
-        background: var(--paper);
-        color: #d4c8f5;
-        font-size: 13px;
-        font-weight: 600;
-      }
-      .checkpoint-list {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-      }
-      .checkpoint {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        font-size: 11px;
-        color: #8f9994;
-      }
-      .checkpoint i {
-        width: 21px;
-        height: 21px;
-        border: 1px solid #444a45;
-        display: grid;
-        place-items: center;
-        border-radius: 50%;
-        font-style: normal;
-        font-size: 10px;
-      }
-      .checkpoint.done {
-        color: #e0e8da;
-      }
-      .checkpoint.done i {
-        color: #c8f499;
-        background: #303d26;
-        border-color: #50663a;
-      }
-      .momentum-foot {
-        border-top: 1px solid var(--line);
-        padding-top: 12px;
-        color: #8c9791;
-        font-size: 9px;
-        line-height: 1.5;
-      }
       .grid {
         display: grid;
         grid-template-columns: 1.6fr 1fr;
@@ -751,6 +718,30 @@
         justify-content: space-between;
         gap: 12px;
         margin-bottom: 22px;
+      }
+      .overview-activity + .overview-activity { margin-top: 16px; }
+      .overview-activity .cardhead h3 { margin: 0; font-size: 16px; font-weight: 600; }
+      #recentActivity { padding: 18px; }
+      #recentActivity .cardhead { flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+      .recent-summary { list-style: none; padding: 0; margin: 0; }
+      .recent-summary li {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+        gap: 5px 12px;
+        padding-block: 10px;
+        border-bottom: 1px solid var(--line);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .recent-summary li:last-child { border-bottom: 0; padding-bottom: 0; }
+      .recent-summary .amount { text-align: end; }
+      .recent-summary-meta {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        color: var(--muted);
+        font-size: 10px;
       }
       .cardhead h2 {
         margin: 0;
@@ -1453,7 +1444,7 @@
         --modal-gutter: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
         width: 540px;
         max-width: calc(100% - 2 * var(--modal-gutter));
-        max-height: calc(var(--modal-viewport-height, 100dvh) - max(24px, env(safe-area-inset-top)) - max(24px, env(safe-area-inset-bottom)));
+        max-height: calc(min(var(--modal-viewport-height, 100dvh), 100dvh) - max(24px, env(safe-area-inset-top)) - max(24px, env(safe-area-inset-bottom)));
         inset-block-start: var(--modal-viewport-top, 0px);
         inset-block-end: var(--modal-viewport-bottom, 0px);
         margin: auto;
@@ -1661,8 +1652,9 @@
           padding: 26px;
         }
         .dashboard-hero {
-          grid-template-columns: 1.35fr 1fr;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
         }
+        .dashboard-hero > #recentActivity { grid-column: 1 / -1; }
         .flow-vault {
           padding: 24px;
         }
@@ -1855,7 +1847,9 @@
           padding: 9px 10px;
           font-size: 10px;
         }
+        .period-controls { flex-basis: 100%; justify-content: flex-start; }
         .intro {
+          flex-wrap: wrap;
           align-items: start;
           gap: 13px;
           margin-bottom: 23px;
@@ -1879,11 +1873,11 @@
           gap: 13px;
         }
         .flow-vault {
-          min-height: 240px;
-          padding: 25px;
+          min-height: 210px;
+          padding: 23px;
         }
         .flow-amount {
-          font-size: 40px;
+          font-size: 32px;
         }
         .flow-copy {
           max-width: 88%;
@@ -1893,22 +1887,6 @@
           width: 145px;
           height: 145px;
           opacity: 0.5;
-        }
-        .momentum-card {
-          padding: 21px;
-          gap: 18px;
-        }
-        .checkpoint-list {
-          flex-direction: row;
-          flex-wrap: wrap;
-          gap: 12px 17px;
-        }
-        .checkpoint {
-          font-size: 10px;
-        }
-        .checkpoint-ring {
-          width: 48px;
-          height: 48px;
         }
         .cards {
           grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2298,9 +2276,14 @@
                 stroke-linecap="square"
               /></svg
           ></span>
-          kashlo<span class="brand-dot">.</span>
+          <span class="brand-name">kashlo<span class="brand-dot">.</span></span>
         </div>
         <p class="brand-tagline">Your money. Your flow.</p>
+        <button type="button" class="iconbtn sidebar-toggle" id="sidebarToggle"
+          aria-label="Collapse sidebar" title="Collapse sidebar" aria-expanded="true" aria-controls="navigationPanel">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m14 6-6 6 6 6" /></svg>
+          <span>Collapse sidebar</span>
+        </button>
         <button
           type="button"
           class="nav-backdrop"
@@ -2328,36 +2311,36 @@
           <div class="navlabel">YOUR WORKSPACE</div>
           <!-- data-view values match state.view and the render functions in the script below. -->
           <nav class="nav" aria-label="Main navigation">
-            <button data-view="overview" class="active">
+            <button data-view="overview" aria-label="Overview" title="Overview" class="active">
               <svg viewBox="0 0 24 24">
                 <rect x="3" y="3" width="7" height="7" rx="1.5" />
                 <rect x="14" y="3" width="7" height="7" rx="1.5" />
                 <rect x="3" y="14" width="7" height="7" rx="1.5" />
                 <rect x="14" y="14" width="7" height="7" rx="1.5" /></svg
-              >Overview
+              ><span class="nav-text">Overview</span>
             </button>
-            <button data-view="transactions">
+            <button data-view="transactions" aria-label="Transactions" title="Transactions">
               <svg viewBox="0 0 24 24">
                 <path d="M4 7h16M4 12h16M4 17h16" />
                 <path d="m16 4 4 3-4 3M8 14l-4 3 4 3" /></svg
-              >Transactions
+              ><span class="nav-text">Transactions</span>
             </button>
-            <button data-view="dashboards">
+            <button data-view="dashboards" aria-label="Dashboards" title="Dashboards">
               <svg viewBox="0 0 24 24">
                 <path d="M3 7V5h7l2 2h9v13H3Z" /></svg
-              >Dashboards
+              ><span class="nav-text">Dashboards</span>
             </button>
-            <button data-view="review">
+            <button data-view="review" aria-label="Review" title="Review">
               <svg viewBox="0 0 24 24">
                 <rect x="5" y="4" width="14" height="17" rx="2" />
                 <path d="M9 3h6v3H9zM9 12l2 2 4-4M9 18h6" /></svg
-              >Review<span class="badge" id="reviewBadge">—</span>
+              ><span class="nav-text">Review</span><span class="badge" id="reviewBadge">—</span>
             </button>
-            <button data-view="payments">
+            <button data-view="payments" aria-label="Manage" title="Manage">
               <svg viewBox="0 0 24 24">
                 <rect x="3" y="5" width="18" height="14" rx="2" />
                 <path d="M3 10h18M7 15h4" /></svg
-              >Manage
+              ><span class="nav-text">Manage</span>
             </button>
           </nav>
         </div>
@@ -2371,14 +2354,15 @@
             Your Google Sheet is the source of truth. Refresh to bring in its
             latest changes.
           </p>
-          <a id="sheetLink" href="#" hidden target="_blank" rel="noopener"
-            >Open Google Sheet ↗</a
+          <a id="sheetLink" href="#" hidden target="_blank" rel="noopener" aria-label="Open Google Sheet" title="Open Google Sheet"
+            ><svg class="sheet-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M13 3h8v8M21 3 10 14M10 5H4v15h15v-6" /></svg><span class="sheet-link-text">Open Google Sheet ↗</span></a
           >
         </div>
         <button
           type="button"
           class="profile"
           id="profileButton"
+          title="Profile & settings"
           aria-label="Profile & settings"
         >
           <span class="avatar" id="ownerInitials">—</span>
@@ -2448,11 +2432,13 @@
           <div>
             <h1 id="pageTitle">Overview</h1>
           </div>
+          <div class="period-controls" id="periodControls">
+          <input type="hidden" id="reportYear"><button type="button" class="period" id="reportYearTrigger" data-searchable-choice aria-label="Select year" aria-haspopup="dialog"><span>Year</span><span aria-hidden="true"> ⌄</span></button>
           <select
             class="period"
             id="monthSelect"
             aria-label="Select month"
-          ></select>
+          ></select></div>
         </div>
         <!-- Announce a short result summary instead of reading the whole workspace. -->
         <section id="content" class="view"></section>
@@ -2522,6 +2508,7 @@
         group: "",
       });
       let state = {
+        year: null,
         view: "overview",
         dashboard: "groups",
         month: new Date().getMonth(),
@@ -2748,7 +2735,7 @@
       const sum = (a) => a.reduce((s, t) => s + (Number(t.amount) || 0), 0),
         rows = () => state.data?.transactions || [];
       const pendingStatus = (action, matches) => transactionSaves.filter(job => job.action === action && ["queued", "saving"].includes(job.status) && matches(job.payload)).at(-1)?.payload.status;
-      const monthStatus = month => pendingStatus("setMonthStatus", payload => payload.month === month + 1) || state.data?.monthStatus?.[month] || "Not reviewed";
+      const monthStatus = month => pendingStatus("setMonthStatus", payload => payload.month === month + 1 && (payload.year ?? settings()?.year) === settings()?.year) || state.data?.monthStatus?.[month] || "Not reviewed";
       const groupStatus = name => pendingStatus("setGroupStatus", payload => payload.name === name) || state.data?.groupStatuses?.find(record => record.name === name)?.status ||
         (rows().some(entry => entry.type === "expense" && entry.trip === name) ? "In progress" : "Not started");
       const availableGroups = (retained = "") => (state.data?.trips || [])
@@ -2988,7 +2975,7 @@
               .withFailureHandler((e) =>
                 reject(new Error(e.message || String(e))),
               );
-            if (name === "getData") runner.getData();
+            if (name === "getData") { if (args) runner.getData(args); else runner.getData(); }
             else if (name === "getSubmissionStatus") runner.getSubmissionStatus(args);
             else if (name === "getWorkspaceSettings")
               runner.getWorkspaceSettings();
@@ -3191,14 +3178,14 @@
       const expandedTransactions = new Set();
       const transactionDetailKey = (entry) =>
         entry.type + ":" + entry.row + ":" + entry.fingerprint;
-      const transactionDetailId = (entry, field) =>
-        "transaction-" + entry.type + "-" + entry.row + "-" + field;
-      function transactionField(entry, field, label, value, extraClass = "") {
+      const transactionDetailId = (entry, field, scope = "") =>
+        (scope ? scope + "-" : "") + "transaction-" + entry.type + "-" + entry.row + "-" + field;
+      function transactionField(entry, field, label, value, extraClass = "", scope = "") {
         return (
           '<td role="cell" class="transaction-secondary ' +
           extraClass +
           '" id="' +
-          esc(transactionDetailId(entry, field)) +
+          esc(transactionDetailId(entry, field, scope)) +
           '"><span class="mobile-field-label">' +
           esc(label) +
           "</span>" +
@@ -3207,16 +3194,22 @@
         );
       }
       // Render supplied records as an escaped table, with at most 100 entries by default.
-      // Callers choose filtering and ordering. Overview shows six recent entries.
-      // Enable per-row editing and deletion in Overview, Transactions, and Investments only.
+      // Callers choose filtering and ordering. Overview uses read-only, scoped lists.
+      // Transactions enables editing and selection controls.
       function transactionTable(
         arr,
         limit = 100,
         editable = false,
         showExpenseGroup = true,
         showNotes = false,
+        context = {},
       ) {
-        const selectionScope = JSON.stringify([state.view, state.month, state.type, state.search, state.transactionFilters]);
+        const scope = context.scope || "";
+        const showPaymentMethod = context.showPaymentMethod !== false;
+        const showPaymentDetail = context.showPaymentDetail !== false;
+        const detailKey = entry => (scope ? scope + "|" : "") + transactionDetailKey(entry);
+        const field = (entry, name, label, value, extraClass = "") => transactionField(entry, name, label, value, extraClass, scope);
+        const selectionScope = JSON.stringify([state.view, settings()?.year, state.month, state.type, state.search, state.transactionFilters]);
         if (transactionSelectionScope !== selectionScope) {
           selectedTransactions.clear();
           transactionSelectionScope = selectionScope;
@@ -3235,9 +3228,10 @@
             selectedTransactions.size + ' selected</span><button type="button" class="button outline" id="editSelectedTransactions" ' +
             (!selectedTransactions.size ? 'disabled' : '') + '>Edit selected</button><button type="button" class="button danger" id="deleteSelectedTransactions" ' +
             (!selectedTransactions.size ? 'disabled' : '') + '>Delete selected</button><button type="button" class="textlink" id="clearTransactionSelection">Clear selection</button></div>' : '') +
-          '<div class="tablewrap transaction-list"><table class="transaction-table" role="table"><thead><tr><th>Description</th><th>Date</th><th style="text-align:right">Amount</th><th>Category</th>' +
+          '<div class="tablewrap transaction-list" tabindex="0" role="region" aria-label="' + esc(context.label || 'Transactions') + '"><table class="transaction-table" role="table"><thead><tr><th>Description</th><th>Date</th><th style="text-align:right">Amount</th><th>Category</th>' +
           (showExpenseGroup ? "<th>Expense group</th>" : "") +
-          "<th>Payment method</th><th>Payment account / app</th>" +
+          (showPaymentMethod ? "<th>Payment method</th>" : "") +
+          (showPaymentDetail ? "<th>Payment account / app</th>" : "") +
           (showNotes ? "<th>Notes</th>" : "") +
           (editable ? "<th>Actions</th>" : "") +
           '<th class="mobile-transaction-toggle">Details</th></tr></thead><tbody>' +
@@ -3246,11 +3240,11 @@
             .map(
               (t) =>
                 '<tr role="row" class="transaction-record' +
-                (expandedTransactions.has(transactionDetailKey(t))
+                (expandedTransactions.has(detailKey(t))
                   ? " details-open"
                   : "") +
                 '" data-transaction-key="' +
-                esc(t.type + ":" + t.row) +
+                esc((scope ? scope + "|" : "") + t.type + ":" + t.row) +
                 '"><td role="cell" class="desc">' +
                 (editable ? '<input type="checkbox" class="transaction-select" data-select-type="' + esc(t.type) +
                   '" data-select-row="' + t.row + '" aria-label="' + esc('Select ' + (t.description || 'transaction') + ', ' + dateLabel(t.date) + ', ' + money(t.amount)) + '"' +
@@ -3269,7 +3263,7 @@
                 '</td><td role="cell" class="amount" style="text-align:right">' +
                 money(t.amount) +
                 "</td>" +
-                transactionField(
+                field(
                   t,
                   "category",
                   "Category",
@@ -3278,7 +3272,7 @@
                     "</span>",
                 ) +
                 (showExpenseGroup
-                  ? transactionField(
+                  ? field(
                       t,
                       "group",
                       "Expense group",
@@ -3286,27 +3280,27 @@
                       "transaction-group",
                     )
                   : "") +
-                transactionField(
+                (showPaymentMethod ? field(
                   t,
                   "method",
                   "Payment method",
                   esc(visiblePaymentMethod(t) || "Not recorded"),
-                ) +
-                transactionField(
+                ) : "") +
+                (showPaymentDetail ? field(
                   t,
                   "detail",
                   "Payment account / app",
                   esc(visiblePaymentDetail(t)),
                   visiblePaymentDetail(t) ? "" : "transaction-empty-detail",
-                ) +
+                ) : "") +
                 (showNotes
                   ? '<td role="cell" class="transaction-notes' + (t.notes ? '' : ' transaction-empty-notes') +
-                    '" id="' + esc(transactionDetailId(t, "notes")) + '"><span class="mobile-field-label">Notes</span><span class="transaction-note-text">' +
+                    '" id="' + esc(transactionDetailId(t, "notes", scope)) + '"><span class="mobile-field-label">Notes</span><span class="transaction-note-text">' +
                     esc(t.notes || "—") + '</span></td>'
                   : "") +
                 (editable
                   ? '<td role="cell" class="transaction-secondary transaction-action-cell" id="' +
-                    esc(transactionDetailId(t, "actions")) +
+                    esc(transactionDetailId(t, "actions", scope)) +
                     '"><div class="transaction-actions"><button type="button" class="button light edit-transaction" data-edit-type="' +
                     esc(t.type) +
                     '" data-edit-row="' +
@@ -3341,22 +3335,22 @@
                 esc(t.type) +
                 '" data-details-row="' +
                 t.row +
-                '" aria-label="Details for ' +
+                '" data-details-scope="' + esc(scope) + '" aria-label="Details for ' +
                 esc(t.description || "transaction") +
                 '" aria-expanded="' +
-                expandedTransactions.has(transactionDetailKey(t)) +
+                expandedTransactions.has(detailKey(t)) +
                 '" aria-controls="' +
                 [
                   "category",
                   ...(showExpenseGroup ? ["group"] : []),
-                  "method",
-                  "detail",
+                  ...(showPaymentMethod ? ["method"] : []),
+                  ...(showPaymentDetail ? ["detail"] : []),
                   ...(editable ? ["actions"] : []),
                 ]
-                  .map((field) => esc(transactionDetailId(t, field)))
+                  .map((field) => esc(transactionDetailId(t, field, scope)))
                   .join(" ") +
                 '">' +
-                (expandedTransactions.has(transactionDetailKey(t))
+                (expandedTransactions.has(detailKey(t))
                   ? "Less details"
                   : "Details") +
                 '<span aria-hidden="true">⌄</span></button></td></tr>',
@@ -3449,15 +3443,8 @@
           "</div></nav>"
         );
       }
-      function flowHero(income, expenses, investments, status) {
+      function flowHero(income, expenses, investments, cards, recent) {
         const balance = income - expenses - investments;
-        const hasEntries = rows().some((t) => t.date.startsWith(monthPrefix()));
-        const steps = [
-          [hasEntries, "First entry recorded"],
-          [investments > 0, "Future funded"],
-          [status === "Complete", "Month reviewed"],
-        ];
-        const completed = steps.filter(([done]) => done).length;
         const mood =
           loaded() && balance < 0
             ? "shortfall"
@@ -3480,28 +3467,7 @@
           esc(message) +
           '</span></div><div class="flow-art" aria-hidden="true"><div class="flow-orbit outer"></div><div class="flow-orbit"></div><div class="flow-coin">' +
           esc(currencySymbol()) +
-          '</div></div></section><section class="card momentum-card" aria-label="Monthly checkpoints"><div class="momentum-top"><div><div class="eyebrow">SMALL STEPS. REAL MOMENTUM.</div><h2>Your monthly checkpoints</h2></div><div class="checkpoint-ring" style="--progress:' +
-          (loaded() ? (completed / 3) * 100 : 0) +
-          '%"><span>' +
-          (loaded() ? completed + " / 3" : "—") +
-          '</span></div></div><div class="checkpoint-list">' +
-          steps
-            .map(
-              ([done, label]) =>
-                '<div class="checkpoint ' +
-                (loaded() && done ? "done" : "") +
-                '"><i aria-hidden="true">' +
-                (loaded() && done ? "✓" : "·") +
-                "</i><span>" +
-                esc(label) +
-                "</span></div>",
-            )
-            .join("") +
-          '</div><div class="momentum-foot">' +
-          (status === "Complete" && loaded()
-            ? "Month marked complete. Every detail adds up."
-            : "Your pace. Your progress. Review the month when you’re ready.") +
-          "</div></section></div>"
+          '</div></div></section>' + cards + recent + '</div>'
         );
       }
       let celebrationVersion = 0;
@@ -3574,20 +3540,37 @@
           .filter((t) => t.date.startsWith(monthPrefix()))
           .sort((a, b) => b.date.localeCompare(a.date) || b.row - a.row);
         const recent =
-          '<div class="card"><div class="cardhead"><div><h2>Recent activity</h2><p>Small details. The complete picture.</p></div><button class="textlink" data-nav="transactions">View all transactions ↗</button></div>' +
-          transactionTable(latest, 6, true) +
-          "</div>";
+          '<section class="card overview-activity" id="recentActivity" aria-labelledby="recentActivityTitle"><div class="cardhead"><div><h2 id="recentActivityTitle">Recent activity</h2><p>Latest 5 transactions · ' +
+          esc(MONTHS[state.month]) + ' ' + esc(settings()?.year || "") + '</p></div><button class="textlink" data-nav="transactions">View all transactions ↗</button></div>' +
+          (latest.length ? '<ul class="recent-summary" aria-label="Latest five transactions">' + latest.slice(0, 5).map(entry =>
+            '<li><strong class="recent-description">' + esc(entry.description || "Missing description") + '</strong><span class="amount">' +
+            esc(money(entry.amount)) + '</span><span class="recent-summary-meta"><time datetime="' + esc(entry.date) + '">' +
+            esc(dateLabel(entry.date)) + '</time><span>' + esc(entry.category || "Missing category") + '</span></span></li>').join('') + '</ul>' :
+            empty(loaded() ? "No recent activity" : "Your entries will appear here", loaded() ? "Add a transaction or choose another month." : "Connect your sheet to see recent transactions.")) + '</section>';
+        const byMethod = new Map();
+        latest.forEach(entry => {
+          const method = visiblePaymentMethod(entry);
+          if (!byMethod.has(method)) byMethod.set(method, []);
+          if (byMethod.get(method).length < 3) byMethod.get(method).push(entry);
+        });
+        const methods = [...new Set([...paymentMethods().filter(method => byMethod.has(method)), ...byMethod.keys()])];
+        const methodActivity = methods.length ?
+          '<section class="overview-method-activity" aria-labelledby="methodActivityTitle" style="margin-top:23px"><div class="cardhead"><div><h2 id="methodActivityTitle">Recent by payment method</h2><p>Latest 3 transactions per method · ' +
+          esc(MONTHS[state.month]) + ' ' + esc(settings()?.year || "") + '</p></div></div>' + methods.map((method, index) => {
+            const scope = "overview-method-" + index, label = method || "Not recorded";
+            return '<section class="card overview-activity" data-recent-method="' + esc(method) + '" aria-labelledby="' + scope + '-title"><div class="cardhead"><h3 id="' + scope + '-title">' +
+              esc(label) + '</h3></div>' + transactionTable(byMethod.get(method), 3, false, true, false, { scope, label: 'Recent transactions: ' + label, showPaymentMethod: false, showPaymentDetail: !!method && method.toLowerCase() !== 'cash' }) + '</section>';
+          }).join("") + '</section>' : "";
         // The annual totals use all loaded entries for each journal, independent of the selected month.
         return (
-          flowHero(income, expenses, investments, status) +
-          cards +
+          flowHero(income, expenses, investments, cards, recent) +
           note +
-          recent +
+          methodActivity +
           '<div class="grid" style="margin-top:23px">' +
           trend +
           categories +
           "</div>" +
-          '<div class="card" style="margin-top:23px"><div class="cardhead"><h2>Year-to-date totals</h2><span class="pill">All recorded entries</span></div><div class="annual"><div>Income<strong>' +
+          '<div class="card" style="margin-top:23px"><div class="cardhead"><h2>Annual totals</h2><span class="pill">Selected year</span></div><div class="annual"><div>Income<strong>' +
           (loaded() ? money(totals.annual.income) : "—") +
           "</strong></div><div>Expenses<strong>" +
           (loaded() ? money(totals.annual.expense) : "—") +
@@ -4054,10 +4037,10 @@
         const expenses = monthly("expense"),
           total = sum(expenses);
         const previous =
-          state.month > 0 ? sum(monthly("expense", state.month - 1)) : null;
+          state.month > 0 ? sum(monthly("expense", state.month - 1)) : state.data?.previousDecemberExpense ?? null;
         const comparison =
           previous === null
-            ? "January has no previous month in this workbook."
+            ? "Previous December spending is unavailable. Select the previous year to review it."
             : previous === 0
               ? "No spending is recorded for the previous month."
               : (total > previous
@@ -4067,7 +4050,7 @@
                     : "Unchanged: ") +
                 Math.abs(((total - previous) / previous) * 100).toFixed(1) +
                 "% compared with " +
-                MONTHS[state.month - 1] +
+                (state.month > 0 ? MONTHS[state.month - 1] : "December " + (settings().year - 1)) +
                 ".";
         const repeated = new Map();
         expenses.forEach((entry) => {
@@ -4083,11 +4066,11 @@
           .filter((item) => item.count > 1)
           .sort((a, b) => b.count - a.count || b.amount - a.amount);
         const previousMetric =
-          state.month > 0
+          previous !== null
             ? metric(
                 "Previous month",
                 previous,
-                MONTHS[state.month - 1] + " · recorded expenses",
+                (state.month > 0 ? MONTHS[state.month - 1] : "December " + (settings().year - 1)) + " · recorded expenses",
                 "",
                 "←",
               )
@@ -4230,8 +4213,8 @@
             '</h2><span class="pill">' +
             selected.length +
             ' entries</span></div><strong style="font-size:36px;font-weight:600;letter-spacing:-1px">' +
-            money(sum(selected)) +
-            '</strong><p style="color:var(--muted)">Total recorded for this group · all months</p>' +
+            money(Object.prototype.hasOwnProperty.call(state.data?.lifetimeGroups || {}, state.trip) ? state.data.lifetimeGroups[state.trip].amount : sum(selected)) +
+            '</strong><p style="color:var(--muted)">Group total · all years. Details below use the selected year.</p>' +
             categoryBars(selected) +
             '</div><div class="card"><div class="cardhead"><h2>Group expenses</h2></div>' +
             paginatedTransactions(selected) +
@@ -4247,15 +4230,16 @@
               groups
                 .map((name) => {
                   const entries = byGroup.get(name) || [];
+                  const lifetime = Object.prototype.hasOwnProperty.call(state.data?.lifetimeGroups || {}, name) ? state.data.lifetimeGroups[name] : { count: entries.length, amount: sum(entries) };
                   return (
                     '<article class="card tripcard" tabindex="0" role="button" data-trip="' +
                     esc(name) +
                     '"><h2>' +
                     esc(name) +
                     "</h2><p>" +
-                    entries.length +
-                    (entries.length === 1 ? " expense" : " expenses") + "</p><strong>" +
-                    money(sum(entries)) +
+                    lifetime.count +
+                    (lifetime.count === 1 ? " expense · all years" : " expenses · all years") + "</p><strong>" +
+                    money(lifetime.amount) +
                     '</strong><p class="textlink">View expenses →</p></article>'
                   );
                 })
@@ -4268,10 +4252,10 @@
                   : "Connect your sheet to load and create expense groups.",
               )) +
           '<div class="card" style="margin-top:23px"><div class="annual"><div>Grouped expenses<strong>' +
-          (loaded() ? money(sum(grouped)) : "—") +
+          (loaded() ? money(state.data?.groupLifetimeTotals?.grouped ?? sum(grouped)) : "—") +
           "</strong></div><div>Expenses without a group<strong>" +
           (loaded()
-            ? money(sum(expenses.filter((entry) => !entry.trip)))
+            ? money(state.data?.groupLifetimeTotals?.ungrouped ?? sum(expenses.filter((entry) => !entry.trip)))
             : "—") +
           "</strong></div><div>Expense groups<strong>" +
           groups.length +
@@ -4507,37 +4491,51 @@
           filter();
         };
       }
+      const automaticRepeatPresets = [
+        ["weeks:1", "Weekly"], ["weeks:2", "Every two weeks"], ["weeks:4", "Every four weeks"],
+        ["months:1", "Monthly"], ["months:2", "Every two months"], ["months:3", "Quarterly"], ["months:12", "Yearly"],
+      ];
+      function automaticRepeatLabel(entry) {
+        const every = entry.repeatEvery ?? 1, unit = entry.repeatUnit || "months";
+        return automaticRepeatPresets.find(([value]) => value === unit + ":" + every)?.[1] || "Every " + every + " " + unit;
+      }
       function automaticManager() {
         const entries = state.data?.automaticEntries || [];
         return (state.data?.automaticErrors || []).map(error => '<p class="notice warning">' + esc(error) + '</p>').join("") +
-          '<div class="cardhead automatic-heading"><h2>Monthly entries</h2><button type="button" class="button" id="addAutomaticEntry" aria-haspopup="dialog">+ Add monthly entry</button></div><p id="automaticListError" class="formerror" role="alert"></p>' +
-          (!entries.length ? '<p>No monthly entries yet.</p>' : '') + '<div class="automatic-entry-list">' + entries.map((entry, index) =>
+          '<div class="cardhead automatic-heading"><h2>Automatic entries</h2><button type="button" class="button" id="addAutomaticEntry" aria-haspopup="dialog">+ Add automatic entry</button></div><p id="automaticListError" class="formerror" role="alert"></p>' +
+          (!entries.length ? '<p>No automatic entries yet.</p>' : '') + '<div class="automatic-entry-list">' + entries.map((entry, index) =>
             '<article class="card automatic-entry-card" aria-labelledby="automaticEntryTitle-' + index + '"><div><h3 id="automaticEntryTitle-' + index + '">' + esc(entry.description) + ' · ' + esc(money(entry.amount)) + '</h3><p>' +
-            esc(entry.type + " · " + entry.category + " · from " + dateLabel(entry.firstDate)) + '</p><p>' + (entry.active ? 'Active' : 'Paused') +
+            esc(entry.type + " · " + entry.category + " · " + automaticRepeatLabel(entry) + " · from " + dateLabel(entry.firstDate) + (entry.endDate ? " · until " + dateLabel(entry.endDate) : "")) + '</p><p>' + (entry.active ? 'Active' : 'Paused') +
             '</p></div><footer class="reviewactions"><button type="button" class="button outline" data-auto-edit="' + index + '">Edit</button><button type="button" class="button outline" data-auto-action="' +
             (entry.active ? "pause" : "resume") + '" data-auto-index="' + index + '">' + (entry.active ? "Pause" : "Resume") +
             '</button><button type="button" class="button outline" data-auto-action="remove" data-auto-index="' + index + '">Remove schedule</button></footer></article>').join('') + '</div>';
       }
       function automaticFormMarkup() {
         return (
-          '<form id="automaticForm" aria-label="Monthly automatic entry"><input id="automaticId" type="hidden"><div class="formgrid">' +
+          '<form id="automaticForm" aria-label="Automatic entry"><input id="automaticId" type="hidden"><div class="formgrid">' +
           '<div class="field"><label for="automaticType">Journal</label><select id="automaticType">' + selectOptions(["expense","income","investment"], "expense") + '</select></div>' +
           searchableChoice("automaticDescription", "Description") +
           '<div class="field"><label for="automaticAmount">Amount</label><input id="automaticAmount" type="number" inputmode="decimal" min="0.01" step="0.01" max="' + settings().limits.maximumAmount + '" required></div>' +
           searchableChoice("automaticCategory", "Category") +
-          '<div class="field"><label for="automaticFirstDate">First due date</label><input id="automaticFirstDate" type="date" min="' + settings().year + '-01-01" max="' + settings().year + '-12-31" required><small>Repeats on this day each month.</small></div>' +
+          '<div class="field"><label for="automaticFirstDate">First due date</label><input id="automaticFirstDate" type="date" aria-describedby="automaticDateHelp" min="1900-01-01" max="9999-12-31" required><small id="automaticDateHelp">The first due date anchors the repeat schedule.</small></div>' +
+          '<div class="field"><label for="automaticFrequency">Repeat</label><select id="automaticFrequency" aria-describedby="automaticRepeatHelp">' +
+          automaticRepeatPresets.map(([value, label]) => '<option value="' + value + '"' + (value === 'months:1' ? ' selected' : '') + '>' + label + '</option>').join('') +
+          '<option value="custom">Custom interval</option></select><small id="automaticRepeatHelp">Every four weeks is 28 days; monthly follows the calendar date.</small></div>' +
+          '<div class="field" id="automaticIntervalField" hidden><label for="automaticRepeatEvery">Repeat every</label><input id="automaticRepeatEvery" type="number" inputmode="numeric" min="1" max="120" step="1" value="1" disabled></div>' +
+          '<div class="field" id="automaticUnitField" hidden><label for="automaticRepeatUnit">Interval unit</label><select id="automaticRepeatUnit" disabled><option value="weeks">Weeks</option><option value="months">Months</option></select></div>' +
+          '<div class="field"><label for="automaticEndDate">End date (optional)</label><input id="automaticEndDate" type="date" min="1900-01-01" max="9999-12-31"><small>Leave blank to continue into future years.</small></div>' +
           '<div class="field" id="automaticGroupField"><label for="automaticGroup">Expense group (optional)</label><select id="automaticGroup"><option value="">No group</option>' + selectOptions(availableGroups(), "") + '</select></div>' +
           '<div class="field" id="automaticMethodField"><label for="automaticMethod">Payment method (optional)</label><select id="automaticMethod"><option value="">Not recorded</option>' + selectOptions(paymentMethods(), "") + '</select></div>' +
           '<div class="field" id="automaticDetailField"><label for="automaticDetail">Account / app (optional)</label><select id="automaticDetail"></select></div>' +
           '<div class="field full"><label for="automaticNotes">Notes (optional)</label><textarea id="automaticNotes" maxlength="' + settings().limits.noteLength + '"></textarea></div></div>' +
-          '<p class="formerror" id="automaticError" role="alert"></p><div class="modal-footer"><button type="button" class="button outline" id="automaticCancel">Cancel</button><button class="button" id="automaticSave">Save monthly entry</button></div></form>'
+          '<p class="formerror" id="automaticError" role="alert"></p><div class="modal-footer"><button type="button" class="button outline" id="automaticCancel">Cancel</button><button class="button" id="automaticSave">Save automatic entry</button></div></form>'
         );
       }
       function saveAutomaticRequest(payload, button, automaticRequests, closeForm = false) {
         if (state.saveBusy || button.disabled) return;
         button.disabled = true;
         if (!automaticRequests.has(button)) automaticRequests.set(button, { ...payload, requestId: id() });
-        return queueChange("saveAutomaticEntry", automaticRequests.get(button), "Monthly entry: " + (payload.description || payload.action), { close: closeForm });
+        return queueChange("saveAutomaticEntry", automaticRequests.get(button), "Automatic entry: " + (payload.description || payload.action), { close: closeForm });
       }
 
       function bindAutomaticManager() {
@@ -4555,12 +4553,20 @@
       function openAutomaticEntry(entry = null) {
         if (state.saveBusy) return;
         showModalContent('<dialog class="modal" aria-labelledby="automaticTitle"><div class="modal-head"><h2 id="automaticTitle">' +
-          (entry ? 'Edit monthly entry' : 'Add monthly entry') + '</h2><button type="button" class="close" aria-label="Close dialog">×</button></div>' +
-          '<div class="notice">Monthly entries are recorded when you open or refresh Kashlo. Choose a first due date; missed months are added too. Days beyond the end of a month use its last day. Each added transaction appears in Review.</div>' +
+          (entry ? 'Edit automatic entry' : 'Add automatic entry') + '</h2><button type="button" class="close" aria-label="Close dialog">×</button></div>' +
+          '<div class="notice">Automatic entries are recorded when you open or refresh Kashlo. Choose a first due date and repeat interval. Past due dates are added too. Schedules continue across years unless paused or given an end date. Monthly intervals use the last day of shorter months when needed. Each added transaction appears in Review.</div>' +
           automaticFormMarkup() + '</dialog>');
         const close = () => { if (!state.saveBusy) closeModal(); };
         $(".close").onclick = $("#automaticCancel").onclick = close;
         const automaticRequests = new Map();
+        const syncFrequency = () => {
+          const custom = $("#automaticFrequency").value === "custom";
+          $("#automaticIntervalField").hidden = $("#automaticUnitField").hidden = !custom;
+          $("#automaticRepeatEvery").disabled = $("#automaticRepeatUnit").disabled = !custom;
+          $("#automaticRepeatEvery").required = custom;
+        };
+        $("#automaticFrequency").onchange = syncFrequency;
+        syncFrequency();
         const fillDetails = () => {
           const method = $("#automaticMethod").value;
           $("#automaticDetail").innerHTML = '<option value="">Not recorded</option>' +
@@ -4603,6 +4609,13 @@
           $("#automaticAmount").value = entry.amount;
           $("#automaticCategory").value = entry.category;
           $("#automaticFirstDate").value = entry.firstDate;
+          $("#automaticEndDate").value = entry.endDate || "";
+          const repeatEvery = entry.repeatEvery ?? 1, repeatUnit = entry.repeatUnit || "months";
+          const preset = repeatUnit + ":" + repeatEvery;
+          $("#automaticFrequency").value = automaticRepeatPresets.some(([value]) => value === preset) ? preset : "custom";
+          $("#automaticRepeatEvery").value = repeatEvery;
+          $("#automaticRepeatUnit").value = repeatUnit;
+          syncFrequency();
           if (entry.trip && !availableGroups().includes(entry.trip))
             $("#automaticGroup").innerHTML += selectOptions([entry.trip], entry.trip);
           $("#automaticGroup").value = entry.trip || "";
@@ -4617,6 +4630,8 @@
           $("#automaticDescriptionTrigger").focus();
 
         } else $("#automaticType").focus();
+        $("#automaticFirstDate").onchange = () => { $("#automaticEndDate").min = $("#automaticFirstDate").value || "1900-01-01"; };
+        $("#automaticFirstDate").onchange();
         let automaticSubmitted = false;
         $("#automaticForm").onsubmit = event => {
           event.preventDefault();
@@ -4628,10 +4643,15 @@
               return;
             }
           }
+          const custom = $("#automaticFrequency").value === "custom";
+          const [repeatUnit, repeatEvery] = custom
+            ? [$("#automaticRepeatUnit").value, Number($("#automaticRepeatEvery").value)]
+            : $("#automaticFrequency").value.split(":");
           automaticSubmitted = true;
           return saveAutomaticRequest({ action: "save", id: $("#automaticId").value || undefined, type: $("#automaticType").value,
             description: $("#automaticDescription").value, amount: $("#automaticAmount").value,
-            category: $("#automaticCategory").value, firstDate: $("#automaticFirstDate").value,
+            category: $("#automaticCategory").value, firstDate: $("#automaticFirstDate").value, endDate: $("#automaticEndDate").value,
+            repeatUnit, repeatEvery: Number(repeatEvery),
             trip: $("#automaticGroup").value, paymentMethod: $("#automaticMethod").value,
             paymentDetail: $("#automaticDetail").value, notes: $("#automaticNotes").value }, $("#automaticSave"), automaticRequests, true);
         };
@@ -4911,11 +4931,11 @@
             "Applies to the workbook and transaction date grouping.",
           ) +
           field(
-            "profileYear",
-            "Year",
-            p.year,
-            'type="number" required min="1900" max="9999" step="1"',
-            "One calendar year per workbook. A fresh template is prepared for this year automatically. Use a new copy and deployment for another year.",
+            "profileReportingYears",
+            "Reporting years",
+            (p.reportingYears || state.data?.years || [new Date().getFullYear()]).join(", "),
+            'required maxlength="700" autocomplete="off" spellcheck="false" pattern="[0-9]{4}(, *[0-9]{4})*"',
+            "Separate years with commas. Only these years appear in reports. Add another year here when needed. Removing a year keeps its transactions.",
           ) +
           '</div></section></div><datalist id="profileCurrencies">' +
           [
@@ -4991,7 +5011,7 @@
             currency: $("#profileCurrency").value,
             locale: $("#profileLocale").value,
             timeZone: $("#profileTimeZone").value,
-            year: $("#profileYear").value,
+            reportingYears: $("#profileReportingYears").value.split(",").map(value => Number(value.trim())),
           };
           setSaveBusy(true);
           $("#saveProfile").disabled = true;
@@ -5001,6 +5021,7 @@
             state.profile = result.profile;
             state.setupRequired = false;
             state.data = null;
+            state.year = null;
             state.search = "";
             state.type = "all";
             state.trip = "";
@@ -5140,7 +5161,7 @@
         (entry.issues || []).some(issue => /duplicate/i.test(issue));
       function reviewIssueHelp(issue) {
         const text = String(issue).toLowerCase();
-        if (text.includes('automatic')) return 'This transaction was added from a monthly schedule. Check its details, then choose Okay, edit it, or delete it.';
+        if (text.includes('automatic')) return 'This transaction was added from an automatic schedule. Check its details, then choose Okay, edit it, or delete it.';
         if (text.includes('description')) return 'Enter a description for this transaction.';
         if (text.includes('category')) return 'Choose the correct category for this transaction.';
         if (text.includes('date')) return 'Check and correct the transaction date.';
@@ -5210,7 +5231,7 @@
               group.map(entry => rowMarkup(entry, true, group.length > 1)).join('') + '</section>';
           });
         }
-        if (sections.automatic.length) output += '<section aria-label="Automatic entries to review"><h3 class="review-section-title">Automatic entries</h3><p>These transactions have been added from your monthly schedules. Check each entry, then accept, edit, or delete it.</p>' +
+        if (sections.automatic.length) output += '<section aria-label="Automatic entries to review"><h3 class="review-section-title">Automatic entries</h3><p>These transactions have been added from your automatic schedules. Check each entry, then accept, edit, or delete it.</p>' +
           sections.automatic.map(entry => rowMarkup(entry)).join('') + '</section>';
         if (sections.corrections.length) output += '<section aria-label="Transactions needing correction"><h3 class="review-section-title">Needs correction <span class="pill red">' + sections.corrections.length + '</span></h3><p class="review-section-help">Fix the details below to clear these issues. Accepting a duplicate warning does not resolve missing or invalid information.</p>' +
           sections.corrections.map(entry => rowMarkup(entry)).join('') + '</section>';
@@ -5235,7 +5256,7 @@
               "</select></td></tr>",
           ).join("") +
           "</tbody></table></div></section>";
-        output += '<section class="card" aria-labelledby="groupReviewTitle"><div class="cardhead"><div><h2 id="groupReviewTitle">Expense group review</h2><p>Groups start automatically when their first transaction is added. Mark Completed once all payments are settled. Reopen a group here to add more transactions.</p></div></div>' +
+        output += '<section class="card" aria-labelledby="groupReviewTitle"><div class="cardhead"><div><h2 id="groupReviewTitle">Expense group review</h2><p>Groups start automatically when their first transaction is added. Mark Completed once all payments are settled. Reopen a group here to add more transactions. Group statuses are shared across years.</p></div></div>' +
           ((state.data?.trips || []).length ? '<div class="tablewrap"><table><thead><tr><th>Expense group</th><th>Status</th></tr></thead><tbody>' +
             state.data.trips.map((name, index) => '<tr><td style="white-space:normal;overflow-wrap:anywhere">' + esc(name) +
               '</td><td><select class="period group-status" data-group-index="' + index + '" aria-label="Status for expense group ' + esc(name) + '">' +
@@ -5573,7 +5594,7 @@
                 item.row === Number(button.dataset.detailsRow),
             );
             if (!entry) return;
-            const key = transactionDetailKey(entry),
+            const key = (button.dataset.detailsScope ? button.dataset.detailsScope + "|" : "") + transactionDetailKey(entry),
               opening = !expandedTransactions.has(key);
             if (opening) expandedTransactions.add(key);
             else expandedTransactions.delete(key);
@@ -5733,9 +5754,9 @@
           select.value = monthStatus(month);
           select.onchange = () => {
             if (state.saveBusy) { select.value = monthStatus(month); return; }
-            const status = select.value;
-            return queueChange("setMonthStatus", { month: month + 1, status, requestId: id() }, "Month status: " + MONTHS[month],
-              { close: false, summary: status, onSuccess: () => { state.data.monthStatus[month] = status; } });
+            const status = select.value, year = settings().year;
+            return queueChange("setMonthStatus", { year: settings().year, month: month + 1, status, requestId: id() }, "Month status: " + MONTHS[month],
+              { close: false, summary: status, onSuccess: () => { if (settings()?.year === year) state.data.monthStatus[month] = status; } });
           };
         });
       }
@@ -5776,10 +5797,11 @@
         });
         state.loading = true;
         $("#refreshButton").disabled = true;
+        $("#reportYearTrigger").disabled = true;
         $("#refreshButton").setAttribute("aria-busy", "true");
         // Check the response shape before replacing state.data and revealing the live sheet link.
         try {
-          const data = await rpc("getData");
+          const data = await rpc("getData", state.year ? { year: state.year } : undefined);
           if (data?.setupRequired) {
             state.setupRequired = true;
             state.profile = data.profile;
@@ -5827,7 +5849,7 @@
               data.transactions.map(transactionDetailKey),
             );
             for (const key of expandedTransactions)
-              if (!currentKeys.has(key)) expandedTransactions.delete(key);
+              if (!currentKeys.has(key.includes("|") ? key.slice(key.indexOf("|") + 1) : key)) expandedTransactions.delete(key);
           }
           if (options.incremental === true && sameWorkspace) {
             for (const [key, selected] of selectedTransactions) {
@@ -5837,6 +5859,7 @@
             }
           } else selectedTransactions.clear();
           state.data = data;
+          state.year = data.config.year;
           state.setupRequired = false;
           if (previousYear !== data.config.year) {
             state.month = Number(data.config.defaultDate.slice(5, 7)) - 1;
@@ -5878,6 +5901,7 @@
           // Restore the refresh control regardless of whether the read succeeded.
           state.loading = false;
           $("#refreshButton").disabled = false;
+          $("#reportYearTrigger").disabled = !loaded();
           $("#refreshButton").setAttribute("aria-busy", "false");
           completeRefresh();
         }
@@ -6017,7 +6041,7 @@
             transaction ? (transaction.type === "income" ? ["income"] : ["expense", "investment"]) : ["expense", "income", "investment"],
             transaction?.type || "expense",
           ) +
-          '</select></div><div class="field"><label for="entryDate">Date</label><input id="entryDate" type="date" required></div><div class="field full"><label for="entryDescription">Description</label><input id="entryDescription" autofocus placeholder="For example, groceries or salary" list="knownDescriptions" autocomplete="off" required><datalist id="knownDescriptions"></datalist><small>Known descriptions select the journal and category for new entries.</small></div><div class="field"><label for="entryAmount">Amount</label><div class="amount-input" id="amountInput"><input id="entryAmount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="0.00" required aria-controls="amountSuggestions" aria-expanded="false"><div id="amountSuggestions" class="amount-suggestions" role="group" aria-label="Suggested amounts" hidden></div></div><button type="button" class="textlink" id="openAmountCalculator" aria-expanded="false" aria-controls="amountCalculator" style="margin-top:10px">Calculator</button></div><div class="field"><label for="entryCategory">Category</label><select id="entryCategory" required></select></div>' + amountCalculatorMarkup() + '<div class="field full" id="tripField"><label for="entryTrip">Expense group (optional)</label><select id="entryTrip"></select><small>Add or remove groups in Manage → Expense groups.</small></div><div class="field" id="paymentMethodField"><label for="entryPaymentMethod">Payment method (optional)</label><select id="entryPaymentMethod"></select></div><div class="field" id="paymentDetailField" hidden><label for="entryPaymentDetail" id="paymentDetailLabel">Payment account / app</label><select id="entryPaymentDetail"></select></div><div class="field full" id="notesField"><label for="entryNotes">Notes (optional)</label><textarea id="entryNotes" placeholder="Anything you would like to remember"></textarea></div></div><div class="formerror" id="formError" role="alert"></div><div class="modal-footer"><button type="button" class="button outline" id="cancelEntry">Cancel</button><button class="button" id="saveEntry" ' +
+          '</select></div><div class="field"><label for="entryDate">Date</label><input id="entryDate" type="date" required></div><div class="field full"><label for="entryDescriptionTrigger">Description</label><input id="entryDescription" type="hidden"><button type="button" class="transaction-multi-trigger" id="entryDescriptionTrigger" data-searchable-choice aria-haspopup="dialog" aria-describedby="entryDescriptionHelp formError"><span>Choose a description</span><span aria-hidden="true">⌄</span></button><small id="entryDescriptionHelp">Select a saved description. Add new descriptions in Manage → Descriptions.</small></div><div class="field"><label for="entryAmount">Amount</label><div class="amount-input" id="amountInput"><input id="entryAmount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="0.00" required aria-controls="amountSuggestions" aria-expanded="false"><div id="amountSuggestions" class="amount-suggestions" role="group" aria-label="Suggested amounts" hidden></div></div><button type="button" class="textlink" id="openAmountCalculator" aria-expanded="false" aria-controls="amountCalculator" style="margin-top:10px">Calculator</button></div><div class="field"><label for="entryCategory">Category</label><select id="entryCategory" required></select></div>' + amountCalculatorMarkup() + '<div class="field full" id="tripField"><label for="entryTrip">Expense group (optional)</label><select id="entryTrip"></select><small>Add or remove groups in Manage → Expense groups.</small></div><div class="field" id="paymentMethodField"><label for="entryPaymentMethod">Payment method (optional)</label><select id="entryPaymentMethod"></select></div><div class="field" id="paymentDetailField" hidden><label for="entryPaymentDetail" id="paymentDetailLabel">Payment account / app</label><select id="entryPaymentDetail"></select></div><div class="field full" id="notesField"><label for="entryNotes">Notes (optional)</label><textarea id="entryNotes" placeholder="Anything you would like to remember"></textarea></div></div><div class="formerror" id="formError" role="alert"></div><div class="modal-footer"><button type="button" class="button outline" id="cancelEntry">Cancel</button><button class="button" id="saveEntry" ' +
           (!isConnected ? "disabled" : "") +
           ">Save to Google Sheet</button></div>" +
           (!transaction ? '<p class="crumb">New transactions save in the background. Keep this tab open until saving finishes.</p>' : '') + '</form></dialog>');
@@ -6031,8 +6055,8 @@
         // Date bounds, field limits, and currency come from the same server configuration.
         if (isConnected) {
           const config = settings();
-          $("#entryDate").min = config.year + "-01-01";
-          $("#entryDate").max = config.year + "-12-31";
+          $("#entryDate").min = "1900-01-01";
+          $("#entryDate").max = "9999-12-31";
           $("#entryDate").value = "";
           $("#entryDescription").maxLength = config.limits.descriptionLength;
           $("#entryAmount").max = config.limits.maximumAmount;
@@ -6055,31 +6079,17 @@
           return types.flatMap(type => (state.data?.mappings?.[type] || [])
             .map(mapping => ({ ...mapping, type })));
         }
-        // Suggest partial prefixes only. An exact known description is already selected,
-        // so clear the list rather than reopening it with the same value.
         function populateDescriptions() {
-          const query = $("#entryDescription").value.trim().toLowerCase();
-          const mappings = descriptionMappings();
-          const exactMatch = mappings.some(
-            (entry) => entry.description.trim().toLowerCase() === query,
-          );
-          $("#knownDescriptions").innerHTML =
-            query && !exactMatch
-              ? mappings
-                  .filter((entry, index, all) =>
-                    entry.description.trim().toLowerCase().startsWith(query) &&
-                    all.findIndex(candidate => candidate.description.trim().toLowerCase() ===
-                      entry.description.trim().toLowerCase()) === index,
-                  )
-                  .map(
-                    (entry) =>
-                      '<option value="' +
-                      esc(entry.description) +
-                      '"></option>',
-                  )
-                  .join("")
-              : "";
+          syncSearchableChoice("entryDescription", "Description");
         }
+        bindSearchableChoice("entryDescription", "Description", () => {
+          const mappings = descriptionMappings();
+          const names = mappings.filter((entry, index) => mappings.findIndex(candidate =>
+            candidate.description.trim().toLowerCase() === entry.description.trim().toLowerCase()) === index).map(entry => entry.description);
+          // Existing historical labels remain editable without silently changing the journal.
+          if (transaction?.type === $("#entryType").value && transaction.description && !names.some(name => name.trim().toLowerCase() === transaction.description.trim().toLowerCase())) names.push(transaction.description);
+          return names;
+        });
         // Refresh reusable choices when the journal changes.
         function populate() {
           const type = $("#entryType").value;
@@ -6234,7 +6244,9 @@
         });
         const changeJournal = $("#entryType").onchange;
         $("#entryType").onchange = () => { changeJournal(); updateSavedAmountChoices(); applyDescriptionPayment(); };
-        $("#entryDescription").oninput = () => {
+        $("#entryDescription").onchange = $("#entryDescription").oninput = () => {
+          $("#entryDescriptionTrigger").setAttribute("aria-invalid", "false");
+          $("#formError").textContent = "";
           const query = $("#entryDescription").value.trim().toLowerCase();
           const matches = query ? descriptionMappings().filter(mapping =>
             mapping.description.trim().toLowerCase() === query) : [];
@@ -6242,6 +6254,7 @@
           const match = matches.find(mapping => mapping.type === current) ||
             (new Set(matches.map(mapping => mapping.type)).size === 1 ? matches[0] : null);
           if (match) {
+            $("#entryDescription").value = match.description;
             if (!transaction && match.type !== current) {
               $("#entryType").value = match.type;
               $("#entryType").onchange();
@@ -6261,6 +6274,15 @@
         $("#entryForm").onsubmit = async (e) => {
           e.preventDefault();
           if (state.saveBusy || !loaded() || submitted) return;
+          const value = $("#entryDescription").value.trim();
+          const saved = (state.data?.mappings?.[$("#entryType").value] || []).find(mapping => mapping.description.trim().toLowerCase() === value.toLowerCase());
+          if (!saved && (!transaction || value !== transaction.description)) {
+            $("#entryDescriptionTrigger").setAttribute("aria-invalid", "true");
+            $("#formError").textContent = "Choose a saved description. Add new descriptions in Manage → Descriptions first.";
+            $("#entryDescriptionTrigger").focus();
+            return;
+          }
+          if (saved) $("#entryDescription").value = saved.description;
           if ($("#entryForm").reportValidity?.() === false) return;
           // Collect form values for the server; the amount remains input text until the server converts it to a number.
           const payload = {
@@ -6317,7 +6339,7 @@
         $("#notesField").hidden = !formOptions.notes;
         $("#calculatorNotesHelp").hidden = formOptions.notes;
         if (!formOptions.notes) $("#useCalculatedAmountWithNotes").title = "Enable Notes in Manage → Transaction form to use this option.";
-        $("#entryDescription").focus();
+        $("#entryDescriptionTrigger").focus();
       }
       function updateTransactionSelection() {
         const boxes = [...document.querySelectorAll('[data-select-row]')];
@@ -6381,7 +6403,7 @@
           field('trip', select('bulkTrip', 'Expense group', '<option value="">Clear expense group</option>' + selectOptions(availableGroups(), '')), singleType !== 'expense', singleType !== 'expense' ? 'Select expenses only to update expense groups.' : '') +
           field('notes', select('bulkNotesMode', 'Action', '<option value="replace">Replace notes</option><option value="clear">Clear notes</option>') + '<label for="bulkNotes">Notes</label><textarea id="bulkNotes" maxlength="' + config.limits.noteLength + '"></textarea>') +
           field('amount', '<label for="bulkAmount">New amount for each transaction</label><input id="bulkAmount" type="number" inputmode="decimal" min="0.01" step="0.01" max="' + config.limits.maximumAmount + '"><small>Every selected transaction will have this same amount.</small>') +
-          field('date', '<label for="bulkDate">New date for each transaction</label><input id="bulkDate" type="date" min="' + config.year + '-01-01" max="' + config.year + '-12-31">') +
+          field('date', '<label for="bulkDate">New date for each transaction</label><input id="bulkDate" type="date" min="1900-01-01" max="9999-12-31">') +
           '</div><div id="bulkEditPreview" hidden></div><p id="bulkEditError" class="formerror" role="alert"></p><div class="modal-footer"><button type="button" class="button outline" id="cancelBulkEdit" autofocus>Cancel</button><button type="button" class="button outline" id="backBulkEdit" hidden>Back</button><button class="button" id="saveBulkEdit">Review changes</button></div></form></dialog>');
         const description = $("#bulkDescription");
         const normalizedDescription = text => String(text || '').trim().toLowerCase();
@@ -6461,7 +6483,7 @@
             }
             if (use('date')) {
               changes.date = $("#bulkDate").value;
-              if (!changes.date || changes.date < config.year + '-01-01' || changes.date > config.year + '-12-31') { $("#bulkEditError").textContent = 'Choose a date within ' + config.year + '.'; return; }
+              if (!changes.date || changes.date < '1900-01-01' || changes.date > '9999-12-31') { $("#bulkEditError").textContent = 'Choose a valid date from 1900 to 9999.'; return; }
               summary.push('Date: ' + dateLabel(changes.date) + ' for every selected transaction');
             }
             if (!Object.keys(changes).length) { $("#bulkEditError").textContent = 'Check at least one field to update.'; return; }
@@ -6606,6 +6628,8 @@
       // Rebuild year labels whenever configuration loads or the view changes.
       function renderSettings() {
         const config = settings();
+        $("#periodControls").hidden = ["profile", "payments"].includes(state.view);
+        $("#reportYearTrigger").disabled = !config || state.loading;
         $("#monthSelect").disabled = !config;
         $("#monthSelect").innerHTML = config
           ? MONTHS.map(
@@ -6626,13 +6650,46 @@
         $("#ownerName").textContent = config.ownerName;
         $("#ownerInitials").textContent = config.ownerInitials;
         $("#workspaceLabel").textContent =
-          config.workspaceLabel + " · " + config.year + " · Settings";
+          config.workspaceLabel + " · Settings";
+        $("#reportYear").value = String(config.year);
+        syncSearchableChoice("reportYear", "Year");
+        $("#reportYearTrigger").setAttribute("aria-label", "Select year, " + config.year);
+        $("#reportYearTrigger").disabled = state.loading;
+        $("#periodControls").hidden = ["profile", "payments"].includes(state.view);
       }
+      bindSearchableChoice("reportYear", "Year", () => {
+        return (state.data?.years || [settings()?.year]).filter(Number.isInteger).map(String);
+      });
+      $("#reportYear").onchange = async () => {
+        const year = Number($("#reportYear").value);
+        if (state.loading || year === settings()?.year) return;
+        const previous = state.year;
+        state.year = year;
+        const refreshed = await refresh();
+        if (!refreshed) { state.year = previous; $("#reportYear").value = String(settings()?.year || ""); syncSearchableChoice("reportYear", "Year"); }
+      };
       $("#monthSelect").onchange = (e) => {
         state.month = Number(e.target.value);
         render();
       };
       // Bind persistent sidebar and top-bar buttons, which live outside the replaceable view content.
+      // Only the desktop presentation collapses; the same navigation stays available on phones.
+      let sidebarCollapsed = false;
+      function setSidebarCollapsed(collapsed) {
+        sidebarCollapsed = !!collapsed;
+        $(".app").classList.toggle("sidebar-collapsed", sidebarCollapsed);
+        const button = $("#sidebarToggle");
+        const label = sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar";
+        button.setAttribute("aria-expanded", String(!sidebarCollapsed));
+        button.setAttribute("aria-label", label);
+        button.setAttribute("title", label);
+      }
+      try { setSidebarCollapsed(globalThis.localStorage?.getItem("kashlo:sidebar-collapsed") === "true"); }
+      catch (_) { setSidebarCollapsed(false); }
+      $("#sidebarToggle").onclick = () => {
+        setSidebarCollapsed(!sidebarCollapsed);
+        try { globalThis.localStorage?.setItem("kashlo:sidebar-collapsed", String(sidebarCollapsed)); } catch (_) {}
+      };
       const mobileNavigation = globalThis.matchMedia?.("(max-width: 760px)");
       let mobileMenuOpen = false;
       let pullStart = null,

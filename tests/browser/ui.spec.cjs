@@ -44,16 +44,39 @@ async function openApp(page) {
         if (method === 'withFailureHandler') return handler => runner(success, handler);
         return args => {
           window.__calls.push({ method, args });
-          if (method === 'getData') return queueMicrotask(() => success(structuredClone(window.__snapshot)));
+          if (method === 'getWorkspaceSettings') return queueMicrotask(() => success(structuredClone(window.__snapshot.profile || {
+            setupRequired: false, revision: 1, ownerName: 'Sample User', ownerEmail: 'sample@example.test',
+            workspaceLabel: 'Sample workspace', workbook: 'sample-workbook-for-tests', currency: 'USD', locale: 'en-US', timeZone: 'UTC',
+          })));
+          if (method === 'getData') return queueMicrotask(() => {
+            const data = structuredClone(window.__snapshot), configured = data.profile?.reportingYears;
+            const preferred = args?.year || data.config.year;
+            const selectedYear = configured && !configured.includes(preferred) ? configured[configured.length - 1] : preferred;
+            data.years = configured || [...new Set([data.config.year, selectedYear, ...data.transactions.filter(entry => entry.date).map(entry => Number(entry.date.slice(0, 4)))])];
+            data.config.year = selectedYear;
+            data.config.defaultDate = selectedYear + '-01-15';
+            data.transactions = data.transactions.filter(entry => !entry.date || Number(entry.date.slice(0, 4)) === selectedYear);
+            data.monthStatus = data.monthStatusByYear?.[selectedYear] || (selectedYear === window.__snapshot.config.year ? data.monthStatus : Array(12).fill('Not started'));
+            success(data);
+          });
           if (method === 'getSubmissionStatus') return queueMicrotask(() => window.__receiptState === 'offline'
             ? failure({ message: 'Sample connection unavailable' })
             : success(window.__receipts[args.requestId] || { status: window.__receiptState }));
           const confirmed = result => {
+            if (method === 'saveWorkspaceSettings') {
+              window.__snapshot.profile = { ...args, setupRequired: false, revision: args.revision + 1, ownerEmail: 'sample@example.test' };
+              result = { ok: true, profile: structuredClone(window.__snapshot.profile) };
+            }
             if (method === 'saveAutomaticEntry' && args.action === 'save') {
               window.__snapshot.automaticEntries = [{ ...args, id: args.id || 'sample-created-schedule', active: true }];
             }
             if (method === 'saveTransactionFormOptions') { window.__snapshot.transactionFormOptions = structuredClone(args.options); try { sessionStorage.setItem('fictional-form-options', JSON.stringify(args.options)); } catch (_) {} result = { ok: true, options: args.options }; }
-            if (method === 'setMonthStatus') window.__snapshot.monthStatus[args.month - 1] = args.status;
+            if (method === 'setMonthStatus') {
+              window.__snapshot.monthStatusByYear ||= {};
+              const selectedYear = args.year || window.__snapshot.config.year;
+              window.__snapshot.monthStatusByYear[selectedYear] ||= selectedYear === window.__snapshot.config.year ? [...window.__snapshot.monthStatus] : Array(12).fill('Not started');
+              window.__snapshot.monthStatusByYear[selectedYear][args.month - 1] = args.status;
+            }
             if (method === 'setGroupStatus') {
               window.__snapshot.groupStatuses = window.__snapshot.groupStatuses.filter(record => record.name !== args.name);
               window.__snapshot.groupStatuses.push({ name: args.name, status: args.status });
@@ -109,10 +132,26 @@ async function navigate(page, view) {
   if (await page.locator('#mobileMenuButton').isVisible()) await page.locator('#mobileMenuButton').click();
   await page.locator(`[data-view="${view}"]`).click();
 }
+async function selectEntryDescription(page, description) {
+  // Set up saved fictional choices for tests about unrelated form behavior.
+  await page.evaluate(name => {
+    const normalize = text => text.trim().toLowerCase();
+    if (!Object.values(state.data.mappings).flat().some(item => normalize(item.description) === normalize(name))) {
+      const type = document.querySelector('#entryType').value;
+      const choice = { description: name, category: state.data.categories[type][0] };
+      state.data.mappings[type].push(choice);
+      window.__snapshot.mappings[type].push(structuredClone(choice));
+    }
+  }, description);
+  await page.locator('#entryDescriptionTrigger').click();
+  await page.locator('#choiceSearch').fill(description);
+  await page.locator('input[name="singleChoice"]').filter({ visible: true }).first().check();
+  await page.locator('#choiceApply').click();
+}
 async function fillEntry(page, description, amount) {
   await page.locator('#newButton').click();
   await page.locator('#entryDate').fill(date(15));
-  await page.locator('#entryDescription').fill(description);
+  await selectEntryDescription(page, description);
   await page.locator('#entryCategory').selectOption('Food');
   await page.locator('#entryAmount').fill(String(amount));
   await page.locator('#entryTrip').selectOption('Sample project');
@@ -134,7 +173,7 @@ test('entry dialog contains keyboard focus, closes natively, and returns focus',
   await page.locator('#newButton').click();
   const dialog = page.locator('dialog:modal');
   await expect(dialog).toHaveCount(1);
-  await expect(page.locator('#entryDescription')).toBeFocused();
+  await expect(page.locator('#entryDescriptionTrigger')).toBeFocused();
   await expect(page.locator('#entryDate')).toHaveValue('');
   // Even a script cannot focus a background button while showModal is active.
   await page.locator('#refreshButton').evaluate(node => node.focus());
@@ -151,7 +190,7 @@ test('entry dialog contains keyboard focus, closes natively, and returns focus',
 test('positive amounts are required and accessible errors clear after correction', async ({ page }) => {
   await page.locator('#newButton').click();
   await page.locator('#entryDate').fill(date(15));
-  await page.locator('#entryDescription').fill('Sample meal');
+  await selectEntryDescription(page, 'Sample meal');
   await page.locator('#entryCategory').selectOption('Food');
   await page.locator('#entryAmount').fill('0');
   await page.locator('#saveEntry').click();
@@ -507,7 +546,7 @@ test('saved amounts fill new entries, offer multiple choices and preserve manual
     ];
   });
   await page.locator('#newButton').click();
-  await page.locator('#entryDescription').fill('Sample meal');
+  await selectEntryDescription(page, 'Sample meal');
   await expect(page.locator('#entryAmount')).toHaveValue('');
   await page.locator('#entryAmount').click();
   await expect(page.locator('#amountSuggestions')).toBeVisible();
@@ -521,13 +560,13 @@ test('saved amounts fill new entries, offer multiple choices and preserve manual
   await expect(page.locator('#amountSuggestions')).toBeHidden();
   await expect(page.locator('#entryAmount')).toHaveValue('25');
   await page.locator('#entryAmount').fill('30');
-  await page.locator('#entryDescription').fill('Sample fund');
+  await selectEntryDescription(page, 'Sample fund');
   await expect(page.locator('#entryType')).toHaveValue('investment');
   await expect(page.locator('#entryAmount')).toHaveValue('30');
   await page.locator('#entryAmount').fill('');
-  await page.locator('#entryDescription').fill('Sample fund');
+  await selectEntryDescription(page, 'Sample fund');
   await expect(page.locator('#entryAmount')).toHaveValue('100');
-  await page.locator('#entryDescription').fill('Something else');
+  await selectEntryDescription(page, 'Something else');
   await expect(page.locator('#entryAmount')).toHaveValue('');
   await page.locator('#cancelEntry').click();
   await navigate(page, 'payments');
@@ -549,13 +588,13 @@ test('description defaults fill payments but preserve manually chosen payments',
       paymentMethod: 'Card', paymentDetail: 'Sample card' }];
   });
   await page.locator('#newButton').click();
-  await page.locator('#entryDescription').fill('Sample meal');
+  await selectEntryDescription(page, 'Sample meal');
   await expect(page.locator('#entryAmount')).toHaveValue('12');
   await expect(page.locator('#entryPaymentMethod')).toHaveValue('Card');
   await expect(page.locator('#entryPaymentDetail')).toHaveValue('Sample card');
   await page.locator('#entryPaymentMethod').selectOption('Cash');
-  await page.locator('#entryDescription').fill('Other sample');
-  await page.locator('#entryDescription').fill('Sample meal');
+  await selectEntryDescription(page, 'Other sample');
+  await selectEntryDescription(page, 'Sample meal');
   await expect(page.locator('#entryPaymentMethod')).toHaveValue('Cash');
 });
 
@@ -639,6 +678,49 @@ test('Automatic entries opens with existing schedules and missing dates', async 
   await page.locator('[data-auto-edit="0"]').click();
   await expect(page.locator('#automaticDescriptionTrigger')).toContainText('Sample monthly item');
   await expect(page.locator('#automaticFirstDate')).toHaveValue(date(23));
+});
+
+test('automatic schedules offer repeat presets and preserve custom intervals when edited', async ({ page }) => {
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="automatic"]').click();
+  await page.getByRole('button', { name: 'Add automatic entry' }).click();
+  await expect(page.locator('#automaticFrequency')).toHaveValue('months:1');
+  for (const preset of ['weeks:1', 'weeks:2', 'weeks:4', 'months:1', 'months:2', 'months:3', 'months:12']) {
+    await page.locator('#automaticFrequency').selectOption(preset);
+    await expect(page.locator('#automaticRepeatEvery')).toBeDisabled();
+    await expect(page.locator('#automaticIntervalField')).toBeHidden();
+  }
+  await page.locator('#automaticDescriptionTrigger').click();
+  await page.getByRole('radio', { name: 'Sample meal', exact: true }).check();
+  await page.locator('#choiceApply').click();
+  await page.locator('#automaticAmount').fill('25');
+  await page.locator('#automaticFirstDate').fill(date(1));
+  await page.locator('#automaticFrequency').selectOption('custom');
+  await page.locator('#automaticRepeatEvery').fill('0');
+  await page.locator('#automaticSave').click();
+  expect(await page.evaluate(() => __calls.some(call => call.method === 'saveAutomaticEntry'))).toBe(false);
+  await page.locator('#automaticRepeatEvery').fill('5');
+  await page.locator('#automaticRepeatUnit').selectOption('weeks');
+  await page.locator('#automaticNotes').fill('Sample five-week schedule');
+  await page.locator('#automaticDescriptionTrigger').click();
+  await page.locator('#choiceCancel').click();
+  await expect(page.locator('#automaticRepeatEvery')).toHaveValue('5');
+  await page.locator('#automaticSave').click();
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
+  await expect(page.locator('.automatic-entry-card')).toContainText('Every 5 weeks');
+  const call = await page.evaluate(() => __calls.find(call => call.method === 'saveAutomaticEntry'));
+  expect(call.args).toMatchObject({ repeatEvery: 5, repeatUnit: 'weeks', firstDate: date(1), amount: '25' });
+  await page.locator('[data-auto-edit]').click();
+  await expect(page.locator('#automaticFrequency')).toHaveValue('custom');
+  await expect(page.locator('#automaticRepeatEvery')).toHaveValue('5');
+  await expect(page.locator('#automaticRepeatUnit')).toHaveValue('weeks');
+  await expect(page.locator('#automaticNotes')).toHaveValue('Sample five-week schedule');
+  await page.screenshot({ path: test.info().outputPath('automatic-repeat.png'), style: '#activityContainer { visibility: hidden; }' });
+  await page.locator('#automaticFrequency').selectOption('months:3');
+  await page.locator('#automaticSave').click();
+  await expect(page.locator('.automatic-entry-card')).toContainText('Quarterly');
+  const calls = await page.evaluate(() => __calls.filter(call => call.method === 'saveAutomaticEntry'));
+  expect(calls[1].args).toMatchObject({ repeatEvery: 3, repeatUnit: 'months' });
 });
 
 test('Manage search and Edit remain interactive after repeated dialog dismissal and refresh', async ({ page }) => {
@@ -1050,9 +1132,9 @@ test('transaction form options hide optional new-entry fields and calculator res
   });
   await page.locator('#newButton').click();
   for (const id of ['tripField', 'paymentMethodField', 'paymentDetailField', 'notesField']) await expect(page.locator('#' + id)).toBeHidden();
-  for (const id of ['entryType', 'entryDate', 'entryDescription', 'entryCategory', 'entryAmount']) await expect(page.locator('#' + id)).toBeVisible();
+  for (const id of ['entryType', 'entryDate', 'entryDescriptionTrigger', 'entryCategory', 'entryAmount']) await expect(page.locator('#' + id)).toBeVisible();
   await page.locator('#entryDate').fill(date(15));
-  await page.locator('#entryDescription').fill('Sample meal');
+  await selectEntryDescription(page, 'Sample meal');
   await expect(page.locator('#entryPaymentMethod')).toHaveValue('');
   await page.locator('#entryAmount').fill('12');
   await page.locator('#openAmountCalculator').click();
@@ -1120,4 +1202,255 @@ test('investments are available through Transactions without a separate navigati
   if (await details.isVisible()) await details.click();
   await page.locator('[data-edit-type="investment"]').click();
   await expect(page.locator('#entryType')).toHaveValue('investment');
+});
+
+test('description picker retains full-word matches and requires applying a saved choice', async ({ page }) => {
+  await page.evaluate(() => state.data.mappings.expense.push({ description: 'Bus', category: 'Home' }));
+  await page.locator('#newButton').click();
+  await page.locator('#entryDate').fill(date(15));
+  await page.locator('#entryAmount').fill('81');
+  await page.locator('#entryCategory').selectOption('Home');
+  await page.locator('#saveEntry').click();
+  await expect(page.locator('#entryDescriptionTrigger')).toHaveAttribute('aria-invalid', 'true');
+  expect(await page.evaluate(() => __calls.some(call => call.method === 'addTransaction'))).toBe(false);
+  await page.locator('#entryDescriptionTrigger').click();
+  await page.locator('#choiceSearch').fill('bus');
+  await expect(page.getByRole('radio', { name: 'Bus', exact: true })).toBeVisible();
+  await page.locator('#choiceSearch').fill('No saved match');
+  await expect(page.locator('#choiceEmpty')).toBeVisible();
+  await expect(page.locator('#choiceApply')).toBeDisabled();
+  await page.locator('#choiceSearch').fill('bus');
+  await page.getByRole('radio', { name: 'Bus', exact: true }).check();
+  await page.locator('#choiceCancel').click();
+  await expect(page.locator('#entryDescription')).toHaveValue('');
+  await expect(page.locator('#entryAmount')).toHaveValue('81');
+  await expect(page.locator('#entryDescriptionTrigger')).toBeFocused();
+  await page.locator('#entryDescriptionTrigger').click();
+  await page.locator('#choiceSearch').fill('bus');
+  await page.getByRole('radio', { name: 'Bus', exact: true }).check();
+  await page.locator('#choiceApply').click();
+  await expect(page.locator('#entryDescription')).toHaveValue('Bus');
+  await expect(page.locator('#entryCategory')).toHaveValue('Home');
+  await page.locator('#saveEntry').click();
+  const call = await page.evaluate(() => __calls.find(call => call.method === 'addTransaction'));
+  expect(call.args.description).toBe('Bus');
+});
+
+test('Overview shows five recent records and three per payment method without editing controls', async ({ page }) => {
+  await page.evaluate(() => {
+    const methods = ['Bank transfer', 'Card', 'UPI', 'Cash', 'Wallet', ''];
+    state.data.config.paymentMethods = methods.filter(Boolean);
+    state.data.paymentOptions.Wallet = ['Sample wallet'];
+    state.data.transactions = Array.from({ length: 24 }, (_, i) => ({
+      ...state.data.transactions[0], row: i + 2, fingerprint: 'overview-fictional-' + i,
+      description: 'Sample activity ' + (i + 1), amount: i + 1,
+      date: state.data.config.year + '-01-' + String(i + 1).padStart(2, '0'),
+      paymentMethod: methods[i % methods.length],
+      paymentDetail: methods[i % methods.length] === 'Card' ? 'Sample card' : '',
+      trip: i % 2 ? 'Sample project' : '',
+    }));
+    state.data.transactions.push({ ...state.data.transactions[0], row: 99,
+      description: 'Sample outside month', date: state.data.config.year + '-02-01' });
+    state.month = 0; state.view = 'overview'; render();
+    window.__snapshot = structuredClone(state.data);
+  });
+  await expect(page.getByRole('region', { name: 'Monthly checkpoints' })).toHaveCount(0);
+  await expect(page.locator('.dashboard-hero > .overview-metrics .metric')).toHaveCount(3);
+  const recent = page.locator('#recentActivity');
+  await expect(recent.locator('.recent-summary li')).toHaveCount(5);
+  const descriptions = await recent.locator('.recent-description').allTextContents();
+  expect(descriptions.map(text => text.replace('Expense', '').trim())).toEqual([24, 23, 22, 21, 20].map(n => 'Sample activity ' + n));
+  await expect(recent.locator('time')).toHaveCount(5);
+  await expect(recent.locator('.recent-summary .amount')).toHaveCount(5);
+  await expect(recent.locator('.recent-summary-meta > span')).toHaveCount(5);
+  await expect(recent.locator('[data-details-row], table')).toHaveCount(0);
+  await expect(page.locator('[data-recent-method]')).toHaveCount(6);
+  for (const method of ['Bank transfer', 'Card', 'UPI', 'Cash', 'Wallet', '']) {
+    const section = page.locator('[data-recent-method]').filter({ has: page.getByRole('heading', { name: method || 'Not recorded', exact: true }) });
+    await expect(section.locator('.transaction-record')).toHaveCount(3);
+    await expect(section.locator('th').filter({ hasText: /^Payment method$/ })).toHaveCount(0);
+    await expect(section.locator('[id$="-method"]')).toHaveCount(0);
+    await expect(section.locator('th').filter({ hasText: /^Payment account \/ app$/ })).toHaveCount(method === 'Cash' || !method ? 0 : 1);
+    const methodIndex = ['Bank transfer', 'Card', 'UPI', 'Cash', 'Wallet', ''].indexOf(method);
+    const expected = Array.from({ length: 24 }, (_, i) => i).filter(i => i % 6 === methodIndex).reverse().slice(0, 3).map(i => 'Sample activity ' + (i + 1));
+    expect((await section.locator('.desc').allTextContents()).map(text => text.replace('Expense', '').trim())).toEqual(expected);
+  }
+  await expect(page.locator('#content [data-edit-row], #content [data-delete-row], #content [data-select-row], #selectPageTransactions, #editSelectedTransactions, #deleteSelectedTransactions')).toHaveCount(0);
+  await expect(page.locator('#content')).not.toContainText('Sample outside month');
+  const structure = await page.locator('#content').evaluate(content => {
+    const ids = [...content.querySelectorAll('[id]')].map(node => node.id);
+    return { unique: ids.length === new Set(ids).size,
+      controlsResolve: [...content.querySelectorAll('[data-details-row]')].every(button =>
+        button.getAttribute('aria-controls').split(' ').every(id => button.closest('tr').contains(document.getElementById(id)))) };
+  });
+  expect(structure).toEqual({ unique: true, controlsResolve: true });
+  const flow = await page.locator('.flow-vault').boundingBox();
+  const metrics = await page.locator('.dashboard-hero > .overview-metrics').boundingBox();
+  const activity = await recent.boundingBox();
+  if (page.viewportSize().width > 1150) {
+    expect(Math.abs(flow.y - activity.y)).toBeLessThan(2);
+    expect(flow.x + flow.width).toBeLessThan(metrics.x);
+    expect(metrics.x + metrics.width).toBeLessThan(activity.x);
+  } else if (page.viewportSize().width <= 760) {
+    expect(metrics.y).toBeGreaterThanOrEqual(flow.y + flow.height);
+    expect(activity.y).toBeGreaterThanOrEqual(metrics.y + metrics.height);
+  }
+  expect(await recent.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: test.info().outputPath('overview-activity.png'), fullPage: true, style: '#activityContainer { visibility: hidden; }' });
+});
+
+
+test('desktop sidebar collapses to named icons, persists, and leaves the mobile drawer usable', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const toggle = page.locator('#sidebarToggle');
+  const initialMain = await page.locator('#mainWorkspace').boundingBox();
+  await expect(toggle).toHaveAccessibleName('Collapse sidebar');
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toHaveAccessibleName('Expand sidebar');
+  expect((await page.locator('#mainWorkspace').boundingBox()).x).toBeLessThan(initialMain.x);
+  await expect(page.locator('.nav-text').first()).toBeHidden();
+  for (const [view, name] of [['overview', 'Overview'], ['transactions', 'Transactions'], ['dashboards', 'Dashboards'], ['review', 'Review'], ['payments', 'Manage']]) {
+    const link = page.locator(`[data-view="${view}"]`);
+    await expect(link).toHaveAccessibleName(name);
+    await expect(link).toHaveAttribute('title', name);
+    await expect(link).toBeVisible();
+  }
+  await expect(page.locator('#sheetLink')).toHaveAccessibleName('Open Google Sheet');
+  await expect(page.locator('#sheetLink .sheet-icon')).toBeVisible();
+  await expect(page.locator('#profileButton')).toBeVisible();
+  await page.locator('[data-view="transactions"]').click();
+  await expect(page.locator('[data-view="transactions"]')).toHaveAttribute('aria-current', 'page');
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.app')).toHaveClass('app sidebar-collapsed');
+  await page.screenshot({ path: test.info().outputPath('collapsed-sidebar.png'), style: '#activityContainer { visibility: hidden; }' });
+  await page.setViewportSize({ width: 390, height: 700 });
+  await expect(toggle).toBeHidden();
+  await page.locator('#mobileMenuButton').click();
+  await expect(page.locator('.nav-text').first()).toBeVisible();
+  await page.locator('[data-view="payments"]').click();
+  await expect(page.locator('#mobileMenuButton')).toHaveAttribute('aria-expanded', 'false');
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect((await page.locator('.sidebar').boundingBox()).width).toBe(80);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('.nav-text').first()).toBeVisible();
+  await expect(page.locator('#sheetLink .sheet-icon')).toBeHidden();
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+});
+
+async function selectReportYear(page, selectedYear) {
+  await page.locator('#reportYearTrigger').click();
+  await page.locator('#choiceSearch').fill(String(selectedYear));
+  await page.getByRole('radio', { name: String(selectedYear), exact: true }).check();
+  await page.locator('#choiceApply').click();
+  await expect(page.locator('#reportYearTrigger')).toContainText(String(selectedYear));
+  await expect(page.locator('#reportYearTrigger')).toBeEnabled();
+}
+
+test('year picker scopes journals and totals while lifetime group amounts remain shared', async ({ page }) => {
+  await page.evaluate(() => {
+    const next = state.data.config.year + 1;
+    __snapshot.transactions.push({ ...__snapshot.transactions[0], row: 99, fingerprint: 'sample-next-year',
+      date: next + '-01-04', description: 'Sample future expense', amount: 75, trip: 'Sample project' });
+    __snapshot.lifetimeGroups = { 'Sample project': { count: 2, amount: 125 } };
+    return refresh();
+  });
+  await navigate(page, 'transactions');
+  await page.locator('#reportYearTrigger').click();
+  await page.locator('#choiceCancel').click();
+  await expect(page.locator('#reportYearTrigger')).toBeFocused();
+  await selectReportYear(page, year + 1);
+  await expect(page.locator('#content')).toContainText('Sample future expense');
+  await expect(page.locator('#content')).not.toContainText('Sample purchase 1');
+  expect(await page.evaluate(() => state.data.config.year)).toBe(year + 1);
+  await navigate(page, 'dashboards');
+  await expect(page.locator('#content')).toContainText('$125.00');
+  await expect(page.locator('#content')).toContainText('all years');
+  await selectReportYear(page, year);
+  await navigate(page, 'transactions');
+  await expect(page.locator('#content')).not.toContainText('Sample future expense');
+  const bounds = await page.locator('#periodControls').boundingBox();
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(page.viewportSize().width);
+  await page.screenshot({ path: test.info().outputPath('multi-year.png'), style: '#activityContainer { visibility: hidden; }' });
+});
+
+test('queued month review remains assigned to its original year when the report year changes', async ({ page }) => {
+  await page.evaluate(() => { __snapshot.profile = { reportingYears: [state.data.config.year, state.data.config.year + 1] }; return refresh(); });
+  await navigate(page, 'review');
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  await page.locator('.month-status').first().selectOption('Complete');
+  await expect(page.locator('.month-status').first()).toHaveValue('Complete');
+  await selectReportYear(page, year + 1);
+  await expect(page.locator('.month-status').first()).toHaveValue('Not started');
+  await page.evaluate(() => { __saveMode = 'success'; __pendingSave.success({ ok: true }); });
+  await expect(page.locator('.month-status').first()).toHaveValue('Not started');
+  await selectReportYear(page, year);
+  await expect(page.locator('.month-status').first()).toHaveValue('Complete');
+  const call = await page.evaluate(() => __calls.find(call => call.method === 'setMonthStatus'));
+  expect(call.args.year).toBe(year);
+});
+
+test('transaction dates and automatic end dates can cross the selected report year', async ({ page }) => {
+  await fillEntry(page, 'Sample future payment', 25);
+  await page.locator('#entryDate').fill((year + 1) + '-01-04');
+  await expect(page.locator('#entryDate')).toHaveAttribute('max', '9999-12-31');
+  await page.locator('#saveEntry').click();
+  const entry = await page.evaluate(() => __calls.find(call => call.method === 'addTransaction'));
+  expect(entry.args.date).toBe((year + 1) + '-01-04');
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="automatic"]').click();
+  await page.locator('#addAutomaticEntry').click();
+  await page.locator('#automaticDescriptionTrigger').click();
+  await page.getByRole('radio', { name: 'Sample meal', exact: true }).check();
+  await page.locator('#choiceApply').click();
+  await page.locator('#automaticAmount').fill('19');
+  await page.locator('#automaticFirstDate').fill(year + '-12-31');
+  await page.locator('#automaticEndDate').fill(year + '-12-01');
+  await page.locator('#automaticSave').click();
+  expect(await page.evaluate(() => __calls.some(call => call.method === 'saveAutomaticEntry'))).toBe(false);
+  await page.locator('#automaticEndDate').fill((year + 1) + '-02-28');
+  await page.locator('#automaticSave').click();
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
+  const schedule = await page.evaluate(() => __calls.find(call => call.method === 'saveAutomaticEntry'));
+  expect(schedule.args).toMatchObject({ firstDate: year + '-12-31', endDate: (year + 1) + '-02-28' });
+});
+
+
+test('Profile saves reporting years and the year picker contains only those choices', async ({ page }) => {
+  await page.evaluate(() => openProfile());
+  const years = page.getByLabel('Reporting years', { exact: true });
+  await expect(years).toHaveValue(String(year));
+  await years.fill('bad year');
+  await page.locator('#saveProfile').click();
+  expect(await page.evaluate(() => __calls.some(call => call.method === 'saveWorkspaceSettings'))).toBe(false);
+  await years.fill(`${year}, ${year + 1}`);
+  await page.locator('#saveProfile').click();
+  await expect(page.locator('#saveProfile')).toBeEnabled();
+  const saved = await page.evaluate(() => __calls.find(call => call.method === 'saveWorkspaceSettings'));
+  expect(saved.args.reportingYears).toEqual([year, year + 1]);
+  await navigate(page, 'overview');
+  await page.locator('#reportYearTrigger').click();
+  expect(await page.locator('input[name="singleChoice"]').count()).toBe(2);
+  await expect(page.getByRole('radio', { name: String(year + 5), exact: true })).toHaveCount(0);
+  await page.locator('#choiceCancel').click();
+  await selectReportYear(page, year + 1);
+  await expect(page.locator('#content')).toContainText('No recent activity');
+  await page.evaluate(() => openProfile());
+  await expect(years).toHaveValue(`${year}, ${year + 1}`);
+  await years.fill(String(year));
+  await page.locator('#saveProfile').click();
+  await expect(page.locator('#saveProfile')).toBeEnabled();
+  await navigate(page, 'overview');
+  await expect(page.locator('#reportYearTrigger')).toContainText(String(year));
+  await page.locator('#reportYearTrigger').click();
+  await expect(page.getByRole('radio')).toHaveCount(1);
+  await page.locator('#choiceCancel').click();
+  await expect(page.locator('#content')).toContainText('Sample purchase');
 });

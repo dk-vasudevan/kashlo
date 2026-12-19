@@ -39,6 +39,30 @@ test('submission status rejects stale workspaces, invalid IDs and unauthorized c
   assert.equal(f.getLockCount(), 0);
 });
 
+// Existing transaction fixtures must now create their reusable description first.
+// Admission/canonicalization tests below call the raw endpoint directly.
+function addSavedTransaction(api, input) {
+  if (input && typeof input.description === "string" && input.description.trim() && input.description.trim().length <= 180) {
+    const config = api.workspaceConfig_(), book = api.book_(), type = input.type, name = input.description.trim(), c = config.layout.lookup;
+    const sheet = book.getSheetByName(config.lookupSheets[type]);
+    const normalize = value => String(value || "").trim().toLowerCase();
+    const exists = Object.values(config.lookupSheets).some(label => api.mappingRows_(book.getSheetByName(label))
+      .some(row => normalize(row[c.description - 1]) === normalize(name)));
+    if (sheet && !exists) {
+      const category = api.lookupCategories_(sheet, type)[0];
+      if (category) {
+        const rows = api.mappingRows_(sheet), used = rows.reduce((last, row, i) => row[c.description - 1] ? i + c.firstDataRow : last, c.firstDataRow - 1);
+        if (used + 1 > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 1);
+        sheet.getRange(used + 1, c.description).setValue(name);
+        sheet.getRange(used + 1, c.category).setValue(category);
+        sheet.getRange(c.firstDataRow, Math.min(c.description, c.category), used + 2 - c.firstDataRow, Math.abs(c.category - c.description) + 1)
+          .sort([{ column: c.category, ascending: true }, { column: c.description, ascending: true }]);
+      }
+    }
+  }
+  return api.addTransaction(input);
+}
+
 class Sheet {
   constructor() {
     this.cells = Array.from({ length: 30 }, () => Array(30).fill(""));
@@ -88,6 +112,7 @@ class Sheet {
             (_, c) => this.validations.get(`${row + r}:${col + c}`) || null,
           ),
         ),
+      setDataValidation: rule => range.setDataValidations(Array.from({ length: height }, () => Array(width).fill(rule))),
       setDataValidations: (rules) => {
         rules.forEach((line, r) =>
           line.forEach((rule, c) =>
@@ -261,6 +286,7 @@ class Sheet {
       },
     };
   }
+  deleteColumns(col, count) { this.cells.forEach(row => row.splice(col - 1, count)); }
   deleteRows(row, count) {
     this.operations.push({ kind: "deleteRows", row, count });
     this.cells.splice(row - 1, count);
@@ -308,7 +334,7 @@ function fixture(overrides = {}) {
   });
   overrides.apply?.(config);
   const sheets = {};
-  const resolve = (name) => name.replace(/\{year\}/g, String(config.year));
+  const resolve = (name) => overrides.legacy ? name.replace(/\{year\}/g, String(config.year)) : name.replace(/\{year\}/g, "").replace(/\s+/g, " ").trim();
   for (const name of [
     ...Object.values(config.sheets),
     ...Object.values(config.lookupSheets),
@@ -355,12 +381,30 @@ function fixture(overrides = {}) {
       revision: 1,
     }),
   };
+  if (!overrides.legacy) {
+    properties["kashlo:multi-year:v1:" + config.spreadsheetId] = JSON.stringify({ complete: true });
+    const months = sheets[config.monthReviewSheet] = new Sheet();
+    months.getRange(1, 1, 1, 3).setValues([["Year", "Month", "Status"]]);
+  }
+  const configureSheet = (sheet, initial) => {
+    sheet.getName = () => Object.keys(sheets).find(name => sheets[name] === sheet) || initial;
+    sheet.setName = next => {
+      const current = sheet.getName();
+      if (sheets[next] && sheets[next] !== sheet) throw new Error("Sheet already exists");
+      delete sheets[current]; sheets[next] = sheet; return sheet;
+    };
+    return sheet;
+  };
+  Object.entries(sheets).forEach(([name, sheet]) => configureSheet(sheet, name));
+  let backupCount = 0;
   let zone = "Asia/Kolkata";
   let activeEmail = config.ownerEmail,
     lockCount = 0;
   const book = {
     getSheetByName: (name) => sheets[name] || null,
-    insertSheet: (name) => (sheets[name] = new Sheet()),
+    insertSheet: (name) => (sheets[name] = configureSheet(new Sheet(), name)),
+    getSheets: () => Object.values(sheets),
+    copy: () => { backupCount++; return { getUrl: () => "https://example.test/private-backup" }; },
     getSpreadsheetTimeZone: () => zone,
     setSpreadsheetTimeZone: (value) => {
       zone = value;
@@ -376,6 +420,7 @@ function fixture(overrides = {}) {
       getActiveUser: () => ({ getEmail: () => activeEmail }),
     },
     SpreadsheetApp: {
+      newDataValidation: () => ({ requireDateBetween() { return this; }, setAllowInvalid() { return this; }, build() { return { dateRange: "1900-9999" }; } }),
       AutoFillSeries: { DEFAULT_SERIES: "DEFAULT_SERIES" },
       CopyPasteType: {
         PASTE_FORMAT: "PASTE_FORMAT",
@@ -460,6 +505,7 @@ function fixture(overrides = {}) {
           "addLookupOption",
           "manageChoice",
         ];
+        if (key === "getData") return input => value(input ?? { year: config.year });
         if (writes.includes(key))
           return (input) =>
             value(
@@ -489,6 +535,7 @@ function fixture(overrides = {}) {
       activeEmail = value;
     },
     getLockCount: () => lockCount,
+    getBackupCount: () => backupCount,
   };
 }
 
@@ -515,7 +562,7 @@ for (const year of [2026, 2027, 2028]) {
     assert.equal(data.categories.investment[0], "Long term savings");
     assert.equal("ownerEmail" in data.config, false);
     assert.equal("spreadsheetId" in data.config, false);
-    assert.throws(() => api.dateSerial_(`${year - 1}-01-01`), /Choose a date/);
+    assert.ok(api.dateSerial_(`${year - 1}-01-01`) > 0);
     assert.throws(() => api.dateSerial_(`${year}-02-30`), /Invalid date/);
     if (year === 2028) assert.ok(api.dateSerial_("2028-02-29") > 0);
     else assert.throws(() => api.dateSerial_(`${year}-02-29`), /Invalid date/);
@@ -529,16 +576,16 @@ for (const year of [2026, 2027, 2028]) {
       notes: "=not a formula",
       trip: `${year} Holiday`,
     };
-    const saved = api.addTransaction(input);
+    const saved = addSavedTransaction(api, input);
     assert.equal(saved.row, 3);
     assert.equal(
       f.expense.cells[2][c.layout.journal.notes - 1],
       "=not a formula",
     );
-    assert.equal(api.addTransaction(input).row, 3);
+    assert.equal(addSavedTransaction(api, input).row, 3);
     assert.equal(api.getData().transactions.length, 2);
     assert.equal(api.getData().mappings.expense.length, 2);
-    const investment = api.addTransaction({
+    const investment = addSavedTransaction(api, {
       ...input,
       requestId: `investment_request_${year}`,
       description: "New investment item",
@@ -551,7 +598,7 @@ for (const year of [2026, 2027, 2028]) {
       ],
       c.categories.investment,
     );
-    api.addTransaction({
+    addSavedTransaction(api, {
       ...input,
       requestId: `income_request_${year}`,
       description: "New income item",
@@ -622,7 +669,7 @@ test("configured worksheet coordinates control reads and writes", () => {
   const api = f.context;
   const data = api.getData();
   assert.equal(data.transactions[0].row, 4);
-  const result = api.addTransaction({
+  const result = addSavedTransaction(api, {
     requestId: "moved_columns_request",
     type: "expense",
     description: "New item",
@@ -727,8 +774,8 @@ test("browser uses configured year, profile, currency, dates, and investment cat
   assert.equal(vm.runInContext('monthly("expense").length', browser), 1);
   assert.equal(vm.runInContext("money(123)", browser), "$123.00");
   vm.runInContext('state.view = "transactions"; openEntry(); $("#entryType").value="investment"; $("#entryType").onchange()', browser);
-  assert.equal(element("#entryDate").min, "2027-01-01");
-  assert.equal(element("#entryDate").max, "2027-12-31");
+  assert.equal(element("#entryDate").min, "1900-01-01");
+  assert.equal(element("#entryDate").max, "9999-12-31");
   assert.equal(element("#entryDate").value, "");
   assert.equal(element("#entryCategory").value, "Savings");
   const transaction = browser.data.transactions[0];
@@ -1148,7 +1195,7 @@ test("new transactions require an explicitly selected date before any cells are 
   const before = JSON.stringify(f.expense.cells);
   assert.throws(
     () =>
-      api.addTransaction({
+      addSavedTransaction(api, {
         requestId: "blank_date_submission",
         type: "expense",
         description: "New item",
@@ -1156,13 +1203,13 @@ test("new transactions require an explicitly selected date before any cells are 
         category: "Food",
         date: "",
       }),
-    /Choose a date/,
+    /Choose a valid date/,
   );
   assert.equal(JSON.stringify(f.expense.cells), before);
   assert.match(browserSource, /id="entryDate" type="date" required/);
 });
 
-test("Overview and Transactions edit and delete the selected journal row with confirmation and cancel", async () => {
+test("Transactions edit and delete the selected journal row with confirmation and cancel", async () => {
   const f = fixture(),
     c = f.config.layout.journal;
   // All journals deliberately share row 2, so a row number alone cannot identify an entry.
@@ -1259,7 +1306,7 @@ test("Overview and Transactions edit and delete the selected journal row with co
   vm.runInContext(browserSource, browser);
   await new Promise((resolve) => setImmediate(resolve));
   for (const [view, type] of [
-    ["overview", "expense"],
+    ["transactions", "expense"],
     ["transactions", "income"],
     ["transactions", "investment"],
   ]) {
@@ -1312,7 +1359,7 @@ test("Overview and Transactions edit and delete the selected journal row with co
   assert.equal(element("#modalContainer").innerHTML, "");
   await vm.runInContext("refresh()", browser);
   for (const [view, type] of [
-    ["overview", "expense"],
+    ["transactions", "expense"],
     ["transactions", "income"],
     ["transactions", "investment"],
   ]) {
@@ -1488,7 +1535,7 @@ test("Manage owns group creation and confirmed removal clears tags while keeping
     },
     addTransaction(input) {
       try {
-        this.success(f.context.addTransaction(input));
+        this.success(addSavedTransaction(f.context, input));
       } catch (error) {
         this.failure(error);
       }
@@ -1536,12 +1583,12 @@ test("Manage owns group creation and confirmed removal clears tags while keeping
   assert.doesNotMatch(element("#modalContainer").innerHTML, /newEntryGroup|inlineGroup/);
   assert.match(element("#modalContainer").innerHTML, /Manage → Expense groups/);
   element("#entryDate").value = "2026-10-14";
-  element("#entryDescription").value = "Flowers";
+  element("#entryDescription").value = "Known item";
   element("#entryAmount").value = "88";
   element("#entryCategory").value = "Food";
   element("#entryPaymentMethod").value = "Cash";
   await element("#entryForm").onsubmit({ preventDefault() {} });
-  const saved = f.context.getData().transactions.find(t => t.description === "Flowers");
+  const saved = f.context.getData().transactions.find(t => t.amount === 88);
   assert.equal(saved.trip, "Wedding");
   assert.equal(saved.amount, 88);
   vm.runInContext('state.manageSection="groups"; navigate("payments")', browser);
@@ -1553,8 +1600,8 @@ test("Manage owns group creation and confirmed removal clears tags while keeping
   remove();
   await element("#manageChoiceForm").onsubmit({ preventDefault() {} });
   assert.equal(f.context.getData().trips.includes("Wedding"), false);
-  assert.equal(f.context.getData().transactions.find(t => t.description === "Flowers").trip, "");
-  browser.saved = JSON.parse(JSON.stringify(f.context.getData().transactions.find(t => t.description === "Flowers")));
+  assert.equal(f.context.getData().transactions.find(t => t.amount === 88).trip, "");
+  browser.saved = JSON.parse(JSON.stringify(f.context.getData().transactions.find(t => t.amount === 88)));
   vm.runInContext("openEntry(saved)", browser);
   assert.equal(element("#entryTrip").value, "");
   vm.runInContext("openEntry()", browser);
@@ -1593,7 +1640,7 @@ test("payment account deletion clears only the matching detail and re-adding doe
     paymentMethod: "Bank transfer",
     paymentDetail: "SBI Savings",
   };
-  api.addTransaction({ ...payload, requestId: "bank_payment_transaction" });
+  addSavedTransaction(api, { ...payload, requestId: "bank_payment_transaction" });
   const bank = api.getData().transactions.find((t) => t.amount === 90);
   assert.equal(bank.paymentDetail, "SBI Savings");
   const before = JSON.stringify(f.expense.cells);
@@ -1623,7 +1670,7 @@ test("payment account deletion clears only the matching detail and re-adding doe
   assert.equal(api.getData().transactions.find(t => t.row === bank.row).paymentDetail, "");
   assert.throws(
     () =>
-      api.addTransaction({ ...payload, requestId: "reject_archived_payment" }),
+      addSavedTransaction(api, { ...payload, requestId: "reject_archived_payment" }),
     /available payment account \/ app/,
   );
   manage("add", "Bank transfer", "SBI Savings");
@@ -1631,7 +1678,7 @@ test("payment account deletion clears only the matching detail and re-adding doe
   assert.equal(api.getData().transactions.find(t => t.row === bank.row).paymentDetail, "");
   for (const method of ["Card", "UPI", "Cash"]) {
     const detail = method === "Card" ? "HDFC Card" : "Google Pay";
-    api.addTransaction({
+    addSavedTransaction(api, {
       ...payload,
       paymentMethod: method,
       paymentDetail: detail,
@@ -1642,7 +1689,7 @@ test("payment account deletion clears only the matching detail and re-adding doe
       .transactions.find((t) => t.paymentMethod === method);
     assert.equal(entry.paymentDetail, method === "Cash" ? "" : detail);
   }
-  api.addTransaction({
+  addSavedTransaction(api, {
     ...payload,
     paymentMethod: "",
     paymentDetail: "",
@@ -1650,7 +1697,7 @@ test("payment account deletion clears only the matching detail and re-adding doe
   });
   assert.throws(
     () =>
-      api.addTransaction({
+      addSavedTransaction(api, {
         ...payload,
         paymentMethod: "UPI",
         paymentDetail: "Unavailable app",
@@ -1798,64 +1845,20 @@ test("payment UI manages optional accounts/apps without losing transaction field
     assert.match(element("#entryPaymentDetail").innerHTML, new RegExp(name));
     assert.equal(element("#entryPaymentDetail").value, "");
   }
-  vm.runInContext(
-    `state.data.mappings.expense = [
-    {description:"Jio recharge", category:"Food"},
-    {description:"January rent", category:"Food"},
-    {description:"Enjoy lunch", category:"Food"},
-    {description:"Known item", category:"Food"},
-    {description:"Train", category:"Food"},
-    {description:"Train ticket", category:"Food"}
-  ]`,
-    browser,
-  );
-  element("#entryDescription").value = "";
-  element("#entryDescription").oninput();
-  assert.equal(element("#knownDescriptions").innerHTML, "");
-  for (const query of ["j", "J", " j "]) {
-    element("#entryDescription").value = query;
-    element("#entryDescription").oninput();
-    assert.match(element("#knownDescriptions").innerHTML, /Jio recharge/);
-    assert.match(element("#knownDescriptions").innerHTML, /January rent/);
-    assert.doesNotMatch(
-      element("#knownDescriptions").innerHTML,
-      /Enjoy lunch|Known item/,
-    );
-  }
-  for (const query of ["xyz", "", "   "]) {
-    element("#entryDescription").value = query;
-    element("#entryDescription").oninput();
-    assert.equal(element("#knownDescriptions").innerHTML, "");
-  }
-  element("#entryDescription").value = "Tra";
-  element("#entryDescription").oninput();
-  assert.match(element("#knownDescriptions").innerHTML, /Train/);
-  assert.match(element("#knownDescriptions").innerHTML, /Train ticket/);
-  for (const selected of ["Train", "train", " TRAIN "]) {
-    element("#entryDescription").value = selected;
-    element("#entryDescription").oninput();
-    assert.equal(element("#knownDescriptions").innerHTML, "");
-    assert.equal(element("#entryCategory").value, "Food");
-  }
-  // Editing back to a partial prefix should make suggestions available again.
-  element("#entryDescription").value = "Tra";
-  element("#entryDescription").oninput();
-  assert.match(element("#knownDescriptions").innerHTML, /Train ticket/);
-  element("#entryDescription").value = "J";
   element("#entryType").value = "income";
   element("#entryType").onchange();
   assert.equal(element("#paymentMethodField").hidden, true);
   assert.equal(element("#paymentDetailField").hidden, true);
   assert.equal(element("#entryPaymentMethod").required, false);
   assert.equal(element("#entryPaymentDetail").required, false);
-  assert.match(element("#knownDescriptions").innerHTML, /Jio recharge/);
+  assert.match(element("#modalContainer").innerHTML, /entryDescriptionTrigger/);
   element("#entryType").value = "expense";
   element("#entryType").onchange();
   assert.equal(element("#paymentMethodField").hidden, false);
   assert.equal(element("#entryPaymentMethod").required, false);
   element("#entryPaymentMethod").value = "UPI";
   element("#entryPaymentMethod").onchange();
-  assert.match(element("#knownDescriptions").innerHTML, /Jio recharge/);
+  assert.match(element("#modalContainer").innerHTML, /entryDescriptionTrigger/);
   element("#entryCategory").value = "";
   element("#entryDescription").value = "known item";
   element("#entryDescription").oninput();
@@ -1878,7 +1881,7 @@ test("payment UI manages optional accounts/apps without losing transaction field
   let entry = f.context.getData().transactions.find((t) => t.amount === 135);
   assert.equal(entry.paymentMethod, "UPI");
   assert.equal(entry.paymentDetail, "Google Pay");
-  f.context.addTransaction({
+  addSavedTransaction(f.context, {
     type: "investment",
     description: "Paid investment",
     amount: "246",
@@ -1918,8 +1921,10 @@ test("payment UI manages optional accounts/apps without losing transaction field
     assert.doesNotMatch(element("#content").innerHTML, /Google Pay/);
     assert.match(
       element("#content").innerHTML,
-      /id="transaction-[^"]+-method"><span class="mobile-field-label">Payment method<\/span>UPI<\/td><td[^>]+id="transaction-[^"]+-detail"><span class="mobile-field-label">Payment account \/ app<\/span><\/td>/,
+      /id="(?:overview-[^"]+-)?transaction-[^"]+-detail"><span class="mobile-field-label">Payment account \/ app<\/span><\/td>/,
     );
+    if (view === "transactions") assert.match(element("#content").innerHTML,
+      /Payment method<\/span>UPI<\/td>/);
   }
   browser.entry = JSON.parse(JSON.stringify(f.context.getData().transactions.find(t => t.amount === 135)));
   vm.runInContext("openEntry(entry)", browser);
@@ -1943,7 +1948,7 @@ test("payment UI manages optional accounts/apps without losing transaction field
   element("#entryType").value = "investment";
   element("#entryType").onchange();
   element("#entryDate").value = "2026-10-15";
-  element("#entryDescription").value = "Future fund";
+  element("#entryDescription").value = "Known item";
   element("#entryAmount").value = "200";
   element("#entryPaymentMethod").value = "Cash";
   await element("#entryForm").onsubmit({ preventDefault() {} });
@@ -1958,7 +1963,7 @@ test("payment UI manages optional accounts/apps without losing transaction field
     JSON.stringify(
       f.context
         .getData()
-        .transactions.find((t) => t.description === "Future fund"),
+        .transactions.find((t) => t.type === "investment" && t.amount === 200),
     ),
   );
   vm.runInContext("openEntry(investment)", browser);
@@ -1969,13 +1974,13 @@ test("payment UI manages optional accounts/apps without losing transaction field
   element("#entryType").value = "investment";
   element("#entryType").onchange();
   element("#entryDate").value = "";
-  element("#entryDescription").value = "Failed contribution";
+  element("#entryDescription").value = "Known item";
   element("#entryAmount").value = "100";
   element("#entryPaymentMethod").value = "Cash";
   await element("#entryForm").onsubmit({ preventDefault() {} });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(element("#celebrationContainer").innerHTML, "");
-  assert.match(vm.runInContext('transactionSaves.find(job => job.status === "failed").error', browser), /Choose a date/);
+  assert.match(vm.runInContext('transactionSaves.find(job => job.status === "failed").error', browser), /Choose a valid date/);
 });
 
 test("payment storage expands trimmed journals without moving existing cells and works in every journal", () => {
@@ -1996,7 +2001,7 @@ test("payment storage expands trimmed journals without moving existing cells and
       JSON.stringify(sheet.cells.map((row) => row.slice(0, 21))),
       snapshots[type],
     );
-    const result = api.addTransaction({
+    const result = addSavedTransaction(api, {
       type,
       description: "Paid in cash " + type,
       amount: "25",
@@ -2143,7 +2148,7 @@ test("shared activity status covers initial load, chained refresh, overlap, fail
   assert.match(element("#toastContainer").innerHTML, /unexpected response/);
 });
 
-test("Kashlo checkpoints and cash-flow states reflect records without changing financial data", () => {
+test("Kashlo cash-flow states reflect records without monthly checkpoints", () => {
   const f = fixture();
   const browser = vm.createContext({
     Intl,
@@ -2162,7 +2167,7 @@ test("Kashlo checkpoints and cash-flow states reflect records without changing f
   browser.data = JSON.parse(JSON.stringify(f.context.getData()));
   vm.runInContext("state.data = data; state.month = 0", browser);
   assert.match(vm.runInContext("overview()", browser), /flow-vault shortfall/);
-  assert.match(vm.runInContext("overview()", browser), /1 \/ 3/);
+  assert.doesNotMatch(vm.runInContext("overview()", browser), /Monthly checkpoints|checkpoint-ring|REAL MOMENTUM/);
   vm.runInContext(
     `state.data.transactions.push(
     {type:"income", date:"2026-01-05", description:"Salary", amount:1000, row:2, issues:[]},
@@ -2172,7 +2177,7 @@ test("Kashlo checkpoints and cash-flow states reflect records without changing f
   );
   const before = vm.runInContext("JSON.stringify(state.data)", browser);
   assert.match(vm.runInContext("overview()", browser), /flow-vault positive/);
-  assert.match(vm.runInContext("overview()", browser), /3 \/ 3/);
+
   assert.equal(vm.runInContext("JSON.stringify(state.data)", browser), before);
   assert.match(
     vm.runInContext("transactions()", browser),
@@ -2180,7 +2185,7 @@ test("Kashlo checkpoints and cash-flow states reflect records without changing f
   );
   vm.runInContext("state.month = 1", browser);
   assert.match(vm.runInContext("overview()", browser), /flow-vault neutral/);
-  assert.match(vm.runInContext("overview()", browser), /0 \/ 3/);
+
   vm.runInContext("state.data = null", browser);
   assert.match(
     vm.runInContext("overview()", browser),
@@ -2283,7 +2288,7 @@ test("Dashboards nests the existing groups and calculates spending comparisons a
   assert.ok(vm.runInContext("dashboards().endsWith(trips())", browser));
   buttons.find((b) => b.dataset.dashboard === "spending").onclick();
   assert.equal(element("#monthSelect").hidden, false);
-  assert.match(element("#content").innerHTML, /January has no previous month/);
+  assert.match(element("#content").innerHTML, /December 2025/);
   assert.match(element("#content").innerHTML, /No repeated descriptions/);
   vm.runInContext(
     `state.data.transactions.push(
@@ -2319,7 +2324,7 @@ test("income saves without payment metadata and expenses can leave payment optio
     date: "2026-10-15",
     category: "Food",
   };
-  const saved = api.addTransaction({
+  const saved = addSavedTransaction(api, {
     ...payload,
     requestId: "income_without_payment",
   });
@@ -2339,7 +2344,7 @@ test("income saves without payment metadata and expenses can leave payment optio
   assert.equal(entry.amount, 600);
   assert.equal(entry.paymentMethod, "");
   assert.equal(entry.paymentDetail, "");
-  api.addTransaction({
+  addSavedTransaction(api, {
     ...payload,
     type: "expense",
     description: "Optional payment expense",
@@ -2359,7 +2364,7 @@ test("income saves without payment metadata and expenses can leave payment optio
   );
 });
 
-test("investment descriptions are learned separately and sorted without moving adjacent lists", () => {
+test("saved investment descriptions stay separate and sorted without moving adjacent lists", () => {
   const f = fixture(),
     api = f.context,
     c = f.config.layout.lookup;
@@ -2379,7 +2384,7 @@ test("investment descriptions are learned separately and sorted without moving a
     date: "2026-10-16",
     paymentMethod: "Cash",
   };
-  api.addTransaction({ ...payload, requestId: "learn_investment_beta" });
+  addSavedTransaction(api, { ...payload, requestId: "learn_investment_beta" });
   assert.deepEqual(
     api
       .getData()
@@ -2396,7 +2401,7 @@ test("investment descriptions are learned separately and sorted without moving a
     investment.cells.map((r) => r[c.trips - 1]),
     groupsBefore,
   );
-  api.addTransaction({ ...payload, requestId: "reuse_investment_beta" });
+  addSavedTransaction(api, { ...payload, requestId: "reuse_investment_beta" });
   assert.equal(
     api
       .getData()
@@ -2405,29 +2410,14 @@ test("investment descriptions are learned separately and sorted without moving a
   );
 });
 
-test("legacy descriptions remain recordable without reintroducing old names into the expense master", () => {
-  const f = fixture(),
-    api = f.context;
+test("legacy aliases cannot create new transactions until saved in Manage", () => {
+  const f = fixture(), api = f.context;
   const alias = (f.sheets[f.config.legacyItemAliasesSheet] = new Sheet());
-  alias.cells[1][0] = "Traval Insurance";
-  const saved = api.addTransaction({
-    type: "expense",
-    description: "Traval Insurance",
-    category: "Food",
-    amount: "30",
-    date: "2026-10-16",
-    paymentMethod: "Cash",
-    requestId: "legacy_description_entry",
-  });
-  const data = api.getData();
-  assert.equal(
-    data.transactions.find((t) => t.row === saved.row).description,
-    "Traval Insurance",
-  );
-  assert.equal(
-    data.mappings.expense.some((t) => t.description === "Traval Insurance"),
-    false,
-  );
+  alias.cells[1][0] = "Old fictional label";
+  assert.throws(() => api.addTransaction({ type: "expense", description: "Old fictional label", category: "Food", amount: 30,
+    date: "2026-10-16", requestId: "legacy_unsaved_description" }), /Choose a saved description/);
+  assert.equal(api.getData().transactions.length, 1);
+  assert.equal(f.properties["request:legacy_unsaved_description"], undefined);
 });
 
 test("Manage adds journal-specific choices, rejects remapping, and preserves adjacent data", () => {
@@ -2631,7 +2621,7 @@ test("optional payment saves in each spending journal and can be cleared on an e
       amount: "250",
       date: "2026-10-18",
     };
-    const result = api.addTransaction({
+    const result = addSavedTransaction(api, {
       ...payload,
       paymentMethod: "",
       paymentDetail: "Stale detail",
@@ -2669,7 +2659,7 @@ test("optional payment saves in each spending journal and can be cleared on an e
     assert.equal(entry.amount, 250);
     assert.throws(
       () =>
-        api.addTransaction({
+        addSavedTransaction(api, {
           ...payload,
           paymentMethod: "Unsupported",
           requestId: "bad_method_" + type,
@@ -2677,7 +2667,7 @@ test("optional payment saves in each spending journal and can be cleared on an e
       /valid payment method/,
     );
     for (const method of ["Bank transfer", "Card", "UPI"]) {
-      const saved = api.addTransaction({ ...payload, paymentMethod: method,
+      const saved = addSavedTransaction(api, { ...payload, paymentMethod: method,
         paymentDetail: "", requestId: "optional_account_" + type + method.replaceAll(" ", "_") });
       let current = api.getData().transactions.find(t => t.type === type && t.row === saved.row);
       assert.equal(current.paymentMethod, method);
@@ -2687,7 +2677,7 @@ test("optional payment saves in each spending journal and can be cleared on an e
       current = api.getData().transactions.find(t => t.type === type && t.row === saved.row);
       assert.equal(current.paymentMethod, method);
       assert.equal(current.paymentDetail, "");
-      assert.throws(() => api.addTransaction({ ...payload, paymentMethod: method,
+      assert.throws(() => addSavedTransaction(api, { ...payload, paymentMethod: method,
         paymentDetail: "Unavailable account", requestId: "invalid_account_" + type + method.replaceAll(" ", "_") }),
         /available payment account \/ app/);
     }
@@ -2735,7 +2725,7 @@ test("custom payment types persist separately, deduplicate, and work with option
       paymentMethod: "Wallet",
       paymentDetail: "",
     };
-    const result = api.addTransaction({
+    const result = addSavedTransaction(api, {
       ...payload,
       requestId: "save_custom_type_" + type,
     });
@@ -3049,7 +3039,6 @@ test("settings validation rejects inaccessible or incompatible workbooks and lea
     { locale: "not_a_locale" },
     { locale: "zz-ZZ" },
     { timeZone: "Mars/Olympus" },
-    { year: 2027 },
     { year: 2026.5 },
     { workbook: "https://example.com/sheet" },
     { workbook: "not-a-workbook-000000000000000" },
@@ -3108,22 +3097,22 @@ test("workbook/year switches reject stale tabs and route new saves to the chosen
     paymentMethod: "",
   };
   assert.throws(
-    () => api.addTransaction(payload),
+    () => addSavedTransaction(api, payload),
     /Workspace settings changed/,
   );
   assert.throws(
     () =>
-      api.addTransaction({
+      addSavedTransaction(api, {
         ...payload,
         requestId: "missing_workspace_revision",
         workspaceRevision: undefined,
       }),
     /Workspace settings changed/,
   );
-  const loaded = api.getData();
+  const loaded = api.getData({ year: 2027 });
   assert.equal(loaded.config.year, 2027);
   assert.equal(loaded.workspaceRevision, 2);
-  const result = api.addTransaction({
+  const result = addSavedTransaction(api, {
     ...payload,
     requestId: "current_workspace_transaction",
     workspaceRevision: 2,
@@ -3263,7 +3252,7 @@ for (const type of ["expense", "income", "investment"]) {
       date: "2026-02-01",
       category: type === "investment" ? "Investments" : "Food",
     };
-    const saved = api.addTransaction(input);
+    const saved = addSavedTransaction(api, input);
     assert.equal(saved.row, 31);
     assert.equal(sheet.getMaxRows(), 280);
     assert.equal(sheet.getRange(32, c.description).getValues()[0][0], "");
@@ -3301,11 +3290,11 @@ for (const type of ["expense", "income", "investment"]) {
         assert.equal(sheet.cells[i][column - 1], row[column - 1]),
       ),
     );
-    assert.equal(api.addTransaction(input).row, 31);
+    assert.equal(addSavedTransaction(api, input).row, 31);
     assert.equal(sheet.getMaxRows(), 280);
     sheet.getRange(280, c.description).setValue("Another final entry");
     assert.equal(
-      api.addTransaction({ ...input, requestId: `grow_again_${type}` }).row,
+      addSavedTransaction(api, { ...input, requestId: `grow_again_${type}` }).row,
       281,
     );
     assert.equal(sheet.getMaxRows(), 530);
@@ -3319,7 +3308,7 @@ test("capacity growth preserves incomplete rows and works beyond 20,000 entries"
     sheet = f.expense;
   sheet.insertRowsAfter(30, 19970);
   sheet.getRange(20000, c.amount).setValue(42);
-  const result = api.addTransaction({
+  const result = addSavedTransaction(api, {
     requestId: "large_journal_growth",
     type: "expense",
     description: "New entry",
@@ -3346,7 +3335,7 @@ test("invalid submissions cannot expand a journal", () => {
   f.expense.getRange(30, c.description).setValue("Final entry");
   assert.throws(
     () =>
-      f.context.addTransaction({
+      addSavedTransaction(f.context, {
         requestId: "invalid_grow",
         type: "expense",
         description: "New",
@@ -3428,7 +3417,7 @@ test("journal growth expands the optional native review sheet and its entry link
     );
   review.getRange(1, 1).setValue("Review heading");
   f.expense.getRange(30, c.description).setValue("Final entry");
-  api.addTransaction({
+  addSavedTransaction(api, {
     requestId: "review_capacity_growth",
     type: "expense",
     description: "New entry",
@@ -3445,6 +3434,7 @@ test("journal growth expands the optional native review sheet and its entry link
 function freshYearTemplate() {
   const f = fixture();
   prepareProfileWorkbook(f);
+  delete f.properties["kashlo:multi-year:v1:" + f.config.spreadsheetId];
   f.clearSetup();
   for (const template of [
     ...Object.values(f.config.sheets),
@@ -3497,68 +3487,34 @@ function freshYearTemplate() {
   return { ...f, guide };
 }
 for (const year of [2027, 2028, 2031]) {
-  test(`fresh template initializes for ${year} and remains a single-year workbook`, () => {
-    const f = freshYearTemplate(),
-      api = f.rawContext;
+  test(`fresh template upgrades once and accepts transactions in ${year} and later years`, () => {
+    const f = freshYearTemplate(), api = f.rawContext;
     const input = profileInput(f, { revision: 0, year });
-    const response = api.saveWorkspaceSettings(input);
-    assert.equal(response.profile.year, year);
-    assert.equal(f.guide.getRange(16, 2).getValues()[0][0], year);
-    assert.ok(f.sheets[`${year} Expense Summary`]);
-    assert.equal(
-      Object.keys(f.sheets).some((name) => name.includes("{year}")),
-      false,
-    );
-    assert.equal(api.saveWorkspaceSettings(input).profile.year, year);
-    assert.throws(
-      () => api.saveWorkspaceSettings(profileInput(f, { year: year + 1 })),
-      /fresh Kashlo workbook/,
-    );
-    const entry = api.addTransaction({
-      requestId: `new_year_${year}`,
-      workspaceRevision: 1,
-      type: "expense",
-      description: "Known item",
-      category: "Food",
-      amount: 21,
-      date: year === 2028 ? "2028-02-29" : `${year}-02-28`,
-    });
-    assert.equal(entry.row, 2);
-    assert.equal(
-      api.getData().transactions.find((t) => t.type === "expense").date,
-      year === 2028 ? "2028-02-29" : `${year}-02-28`,
-    );
-    f.guide.getRange(16, 2).setValue(year + 1);
-    assert.throws(() => api.getData(), /workbook year does not match/);
+    api.saveWorkspaceSettings(input);
+    api.getData({ year });
+    assert.equal(f.guide.getRange(16, 2).getValues()[0][0], "Multi-year");
+    assert.ok(f.sheets["Expense Summary"]);
+    assert.equal(Object.keys(f.sheets).some(name => name.includes("{year}")), false);
+    addSavedTransaction(api, { requestId: `new_year_${year}`, workspaceRevision: 1, type: "expense", description: "Known item",
+      category: "Food", amount: 21, date: `${year}-02-28` });
+    addSavedTransaction(api, { requestId: `following_year_${year}`, workspaceRevision: 1, type: "expense", description: "Known item",
+      category: "Food", amount: 32, date: `${year + 1}-01-01` });
+    assert.equal(api.getData({ year }).transactions.length, 1);
+    assert.equal(api.getData({ year: year + 1 }).transactions.length, 1);
+    assert.ok(api.getData({ year }).years.includes(year + 1));
+    assert.equal(f.getBackupCount(), 0); // Blank templates need no financial backup.
   });
 }
-test("fresh setup refuses entries, naming collisions, and missing formulas before changing the template", () => {
-  for (const problem of ["entries", "collision", "formulas"]) {
-    const f = freshYearTemplate(),
-      c = f.config.layout.journal;
-    if (problem === "entries")
-      f.sheets[f.config.sheets.expense].getRange(5, c.amount).setValue(12);
+test("setup refuses ambiguous journals and missing formulas without changing records", () => {
+  for (const problem of ["collision", "formulas"]) {
+    const f = freshYearTemplate(), c = f.config.layout.journal;
     if (problem === "collision") {
-      const sheet = new Sheet();
-      sheet.getName = () => "2027 Expense Summary";
-      f.sheets["2027 Expense Summary"] = sheet;
-    }
-    if (problem === "formulas")
-      f.sheets[f.config.sheets.income]
-        .getRange(c.firstDataRow, c.duplicateIssue)
-        .clearContent();
+      const sheet = f.book.insertSheet("Expense Journal");
+      sheet.getRange(c.firstDataRow, c.duplicateIssue).setFormula("=IF(TRUE,1,0)");
+    } else f.sheets[f.config.sheets.income].getRange(c.firstDataRow, c.duplicateIssue).clearContent();
     const before = Object.keys(f.sheets);
-    assert.throws(
-      () =>
-        f.rawContext.saveWorkspaceSettings(
-          profileInput(f, { revision: 0, year: 2027 }),
-        ),
-      /contains entries|already exist|formulas are missing/,
-    );
+    assert.throws(() => f.rawContext.saveWorkspaceSettings(profileInput(f, { revision: 0, year: 2027 })), /Multiple worksheets|formulas are missing/);
     assert.deepEqual(Object.keys(f.sheets), before);
-    assert.equal(f.guide.getRange(16, 2).getValues()[0][0], "");
-    assert.equal(f.book.getSpreadsheetTimeZone(), "Asia/Kolkata");
-    assert.equal(f.rawContext.getWorkspaceSettings().setupRequired, true);
   }
 });
 test("fresh setup rolls back tab names, year, and time zone if saving fails", () => {
@@ -3586,40 +3542,27 @@ test("fresh setup rolls back tab names, year, and time zone if saving fails", ()
   assert.equal(f.guide.getRange(16, 2).getValues()[0][0], "");
   assert.equal(f.book.getSpreadsheetTimeZone(), "Asia/Kolkata");
 });
-test("a previously assigned workbook cannot be reinterpreted after a new deployment", () => {
-  const f = freshYearTemplate(),
-    api = f.rawContext;
+test("a migrated workbook reconnects without a permanent year restriction", () => {
+  const f = freshYearTemplate(), api = f.rawContext;
   api.saveWorkspaceSettings(profileInput(f, { revision: 0, year: 2027 }));
+  api.getData({ year: 2027 });
   f.clearSetup();
-  const before = Object.keys(f.sheets);
-  assert.throws(
-    () =>
-      api.saveWorkspaceSettings(profileInput(f, { revision: 0, year: 2028 })),
-    /belongs to 2027/,
-  );
-  assert.deepEqual(Object.keys(f.sheets), before);
-  assert.equal(f.guide.getRange(16, 2).getValues()[0][0], 2027);
+  api.saveWorkspaceSettings(profileInput(f, { revision: 0, year: 2028 }));
+  assert.equal(api.getData({ year: 2028 }).config.year, 2028);
+  assert.equal(f.guide.getRange(16, 2).getValues()[0][0], "Multi-year");
 });
 
-test("fresh setup restores earlier renames if a later tab rename fails", () => {
-  const f = freshYearTemplate(),
-    api = f.rawContext;
-  const sheet = f.sheets[f.config.dashboardSheet],
-    rename = sheet.setName;
-  sheet.setName = (name) => {
-    if (name === "2028 Dashboard") throw new Error("Rename unavailable");
-    return rename(name);
-  };
-  const before = Object.keys(f.sheets).sort();
-  assert.throws(
-    () =>
-      api.saveWorkspaceSettings(profileInput(f, { revision: 0, year: 2028 })),
-    /Rename unavailable/,
-  );
-  assert.deepEqual(Object.keys(f.sheets).sort(), before);
-  assert.equal(f.guide.getRange(16, 2).getValues()[0][0], "");
-  assert.equal(f.book.getSpreadsheetTimeZone(), "Asia/Kolkata");
-  assert.equal(api.getWorkspaceSettings().setupRequired, true);
+test("an interrupted upgrade resumes after partial renames without recopying the workbook", () => {
+  const f = fixture({ legacy: true }), api = f.rawContext;
+  prepareProfileWorkbook(f);
+  const dashboard = f.sheets[f.resolve(f.config.dashboardSheet)], rename = dashboard.setName;
+  dashboard.setName = () => { throw new Error("Sample rename interrupted"); };
+  assert.throws(() => api.getData({ year: 2026 }), /interrupted/);
+  assert.equal(f.getBackupCount(), 1);
+  dashboard.setName = rename;
+  assert.equal(api.getData({ year: 2026 }).transactions.length, 1);
+  api.getData({ year: 2027 });
+  assert.equal(f.getBackupCount(), 1);
 });
 
 test("fresh setup checks edit access before assigning a year or renaming tabs", () => {
@@ -3701,6 +3644,92 @@ test("snapshot reuses lookup reads and date conversions without retaining stale 
   assert.equal(updated.transactions[0].date, "2026-01-03");
   assert.notEqual(updated.transactions[0].fingerprint, fingerprint);
   assert.equal(JSON.stringify(snapshot.transactions[0].amount), "2");
+});
+
+test("multi-year migration preserves source rows and decisions and performs a single private backup", () => {
+  const f = fixture({ legacy: true }), api = f.rawContext, c = f.config.layout.journal;
+  prepareProfileWorkbook(f);
+  const dashboard = f.sheets[f.resolve(f.config.dashboardSheet)];
+  dashboard.getRange(12, 6).setValue("Complete");
+  dashboard.getRange(13, 6).setValue("In progress");
+  dashboard.getRange(12, 1).setFormula("=DATE(2026,1,1)");
+  dashboard.getRange(12, 2).setFormula("=SUMIFS('2026 Income Journal'!$C$2:$C,'2026 Income Journal'!$F$2:$F,\">=\"&A12,'2026 Income Journal'!$F$2:$F,\"<\"&EDATE(A12,1))");
+  const before = f.expense.getRange(2, 1, 1, 23).getValues()[0];
+  const count = Object.keys(f.sheets).length;
+  api.ensureMultiYearWorkbook_(f.book);
+  assert.equal(f.getBackupCount(), 1);
+  assert.equal(Object.keys(f.sheets).length, count + 1);
+  assert.equal(f.sheets["Expense Journal"], f.expense);
+  assert.equal(f.expense.getRange(2, c.description).getValues()[0][0], before[c.description - 1]);
+  assert.equal(f.expense.getRange(2, c.amount).getValues()[0][0], before[c.amount - 1]);
+  assert.equal(f.expense.getRange(2, c.date).getValues()[0][0], before[c.date - 1]);
+  assert.equal(f.expense.getRange(2, c.decision).getValues()[0][0], before[c.decision - 1]);
+  assert.deepEqual(Array.from(api.monthStatuses_(f.book, 2026)).slice(0, 2), ["Complete", "In progress"]);
+  assert.ok(Array.from(api.monthStatuses_(f.book, 2027)).every(status => status === "Not started"));
+  assert.equal(dashboard.getRange(12, 1).getFormula(), "=DATE(YEAR($B$3),1,1)");
+  assert.match(dashboard.getRange(12, 6).getFormula(), /Month Review.*YEAR\(A12\).*MONTH\(A12\)/);
+  assert.match(dashboard.getRange(12, 2).getFormula(), /'Income Journal'!\$C\$2:\$C\$30/);
+  assert.deepEqual(f.expense.validations.get("2:" + c.date), { dateRange: "1900-9999" });
+  const after = JSON.stringify(Object.values(f.sheets).map(sheet => sheet.cells));
+  api.ensureMultiYearWorkbook_(f.book);
+  assert.equal(JSON.stringify(Object.values(f.sheets).map(sheet => sheet.cells)), after);
+  assert.equal(f.getBackupCount(), 1);
+});
+
+test("a failed private backup prevents all migration writes", () => {
+  const f = fixture({ legacy: true }), api = f.rawContext;
+  prepareProfileWorkbook(f);
+  f.book.copy = () => { throw new Error("Sample backup permission error"); };
+  const before = JSON.stringify(Object.entries(f.sheets).map(([name, sheet]) => [name, sheet.cells]));
+  assert.throws(() => api.getData({ year: 2027 }), /backup permission/);
+  assert.equal(JSON.stringify(Object.entries(f.sheets).map(([name, sheet]) => [name, sheet.cells])), before);
+  assert.equal(f.getLockCount(), 0);
+});
+
+test("year-scoped snapshots retain lifetime group totals and global saved choices", () => {
+  const f = fixture(), api = f.context;
+  f.expense.getRange(2, f.config.layout.journal.date).setValue(new Date(Date.UTC(2026, 11, 31)));
+  const before = api.getData({ year: 2026 });
+  addSavedTransaction(api, { requestId: "multi_year_expense_2027", type: "expense", description: "Known item", category: "Food",
+    date: "2027-01-04", amount: 75, trip: "2026 Holiday" });
+  const next = api.getData({ year: 2027 });
+  assert.equal(next.transactions.length, 1);
+  assert.equal(next.transactions[0].date, "2027-01-04");
+  assert.equal(next.config.year, 2027);
+  assert.deepEqual(next.mappings.expense, before.mappings.expense);
+  assert.deepEqual(next.trips, before.trips);
+  assert.equal(next.lifetimeGroups["2026 Holiday"].amount, 125);
+  assert.equal(next.lifetimeGroups["2026 Holiday"].count, 2);
+  assert.equal(next.previousDecemberExpense, 50);
+  assert.equal(api.getData({ year: 2026 }).transactions.length, 1);
+  assert.ok(next.years.includes(2026) && next.years.includes(2027));
+});
+
+test("month decisions are keyed by year and invalid year requests do not write receipts", () => {
+  const f = fixture(), api = f.context;
+  api.setMonthStatus({ year: 2026, month: 1, status: "Complete", requestId: "month_year_2026_status" });
+  api.setMonthStatus({ year: 2027, month: 1, status: "In progress", requestId: "month_year_2027_status" });
+  assert.equal(api.getData({ year: 2026 }).monthStatus[0], "Complete");
+  assert.equal(api.getData({ year: 2027 }).monthStatus[0], "In progress");
+  assert.equal(api.getData({ year: 2028 }).monthStatus[0], "Not started");
+  assert.throws(() => api.setMonthStatus({ year: 10000, month: 1, status: "Complete", requestId: "month_invalid_year_status" }), /Choose a year/);
+  assert.equal(f.properties["request:month_invalid_year_status"], undefined);
+  for (const year of [0, 1899, 10000, 2026.5, "bad"]) assert.throws(() => api.getData({ year }), /Choose a year/);
+});
+
+test("automatic schedules span years, clamp leap anniversaries and respect end dates", () => {
+  const f = fixture(), api = f.context, input = { action: "save", type: "expense", description: "Known item", category: "Food",
+    amount: 19, firstDate: "2026-12-31", endDate: "2027-02-28", requestId: "schedule_across_years" };
+  api.automaticToday_ = () => "2027-03-31";
+  api.saveAutomaticEntry(input);
+  assert.deepEqual(Array.from(api.getData({ year: 2027 }).transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")), entry => entry.date), ["2027-01-31", "2027-02-28"]);
+  assert.equal(api.getData({ year: 2027 }).transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")).length, 2);
+  assert.equal(api.getData({ year: 2026 }).transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")).length, 1);
+  assert.deepEqual(Array.from(api.automaticDueDates_("2028-02-29", "2032-02-29", 12, "months")),
+    ["2028-02-29", "2029-02-28", "2030-02-28", "2031-02-28", "2032-02-29"]);
+  assert.throws(() => api.saveAutomaticEntry({ ...input, endDate: "2026-12-01", requestId: "schedule_invalid_end" }), /End date/);
+  api.saveAutomaticEntry({ ...input, id: input.requestId, endDate: undefined, requestId: "schedule_preserve_end" });
+  assert.equal(api.automaticEntries_(f.book)[0].endDate, "2027-02-28");
 });
 
 async function optimizationBrowser(intl = Intl) {
@@ -4679,7 +4708,7 @@ test("pagination clamps after fewer results and keeps filtered investment totals
   assert.match(b.html, /<th>Expense group<\/th>/);
 });
 
-test("expense group records paginate while Overview keeps its six recent entries", async () => {
+test("expense group records paginate while Overview shows five recent entries and three per method", async () => {
   const f = await paginationBrowser(),
     b = f.browser;
   vm.runInContext(
@@ -4689,7 +4718,9 @@ test("expense group records paginate while Overview keeps its six recent entries
   assert.equal(tableKeys(b.grouped).length, 25);
   assert.match(b.grouped, /Page 1 of 7/);
   vm.runInContext('state.view="overview";var overviewHtml=overview();', b);
-  assert.equal(tableKeys(b.overviewHtml).length, 6);
+  assert.equal((b.overviewHtml.match(/class="recent-description"/g) || []).length, 5);
+  assert.equal(tableKeys(b.overviewHtml).filter(key => key.startsWith("overview-method-0|")).length, 3);
+  assert.doesNotMatch(b.overviewHtml, /data-edit-row|data-delete-row|data-select-row|id="selectPageTransactions"|<th>Actions/);
   assert.doesNotMatch(b.overviewHtml, /aria-label="Transaction pages"/);
 });
 
@@ -5635,7 +5666,7 @@ for (const type of ["expense", "income", "investment"]) {
       f.config.limits.maximumAmount + 1,
     ]) {
       assert.throws(
-        () => api.addTransaction({ ...input, amount }),
+        () => addSavedTransaction(api, { ...input, amount }),
         /positive amount greater than 0/,
       );
       assert.equal(f.properties["request:" + input.requestId], undefined);
@@ -5645,8 +5676,8 @@ for (const type of ["expense", "income", "investment"]) {
       );
       assert.equal(f.getLockCount(), 0);
     }
-    const result = api.addTransaction(input);
-    const replay = api.addTransaction({ ...input, amount: 20 });
+    const result = addSavedTransaction(api, input);
+    const replay = addSavedTransaction(api, { ...input, amount: 20 });
     assert.equal(replay.row, result.row);
     assert.equal(
       f.sheets[f.resolve(f.config.sheets[type])].cells[result.row - 1][
@@ -5676,7 +5707,7 @@ for (const type of ["expense", "income", "investment"]) {
       trip: "",
       notes: "",
     };
-    const added = api.addTransaction({
+    const added = addSavedTransaction(api, {
       ...base,
       requestId: "seed_edit_retry_" + type,
     });
@@ -5733,10 +5764,10 @@ test("transaction preflight lets users correct date, description, category, grou
     { trip: "Missing group" },
     { paymentMethod: "UPI", paymentDetail: "Unavailable app" },
   ]) {
-    assert.throws(() => api.addTransaction({ ...base, ...invalid }));
+    assert.throws(() => addSavedTransaction(api, { ...base, ...invalid }));
     assert.equal(f.properties["request:" + base.requestId], undefined);
   }
-  assert.equal(api.addTransaction(base).ok, true);
+  assert.equal(addSavedTransaction(api, base).ok, true);
 });
 
 test("transaction retries remain blocked once a write starts, including partial add and edit failures", () => {
@@ -5841,7 +5872,7 @@ test("payment types migrate once, allow default/name edits, delete dependent nam
   let data = api.getData();
   assert.deepEqual(Array.from(data.config.paymentMethods), ["Bank transfer", "Card", "UPI", "Cash", "Wallet"]);
   api.managePaymentOption({ action: "add", method: "UPI", name: "Example app", requestId: "add_app_for_master_edit" });
-  api.addTransaction({ type: "expense", description: "Known item", amount: 20, date: "2026-10-21",
+  addSavedTransaction(api, { type: "expense", description: "Known item", amount: 20, date: "2026-10-21",
     category: "Food", paymentMethod: "UPI", paymentDetail: "Example app", requestId: "master_payment_history" });
   const history = JSON.stringify(f.expense.cells);
   const rename = { kind: "paymentType", action: "edit", name: "UPI", newName: "Mobile payment",
@@ -5925,7 +5956,7 @@ test("category renaming updates computed native categories and rejects the old c
     description: entry.description, category: "Meals", amount: 65, date: "2026-01-04",
     requestId: "edit_retained_historical_category" });
   assert.equal(api.getData().transactions[0].category, "Meals");
-  assert.throws(() => api.addTransaction({ type: "expense", description: "New entry", category: "Food", amount: 1,
+  assert.throws(() => addSavedTransaction(api, { type: "expense", description: "New entry", category: "Food", amount: 1,
     date: "2026-10-21", requestId: "reject_new_removed_category" }), /valid category/);
 });
 
@@ -6041,7 +6072,7 @@ test("investment master migration updates only prepared future formulas and acce
   const oldFormula = sheet.getRange(3, c.category).getFormula();
   api.addLookupOption({ kind: "category", type: "investment", name: "Bonds", requestId: "add_another_investment_category" });
   assert.equal(sheet.getRange(3, c.category).getFormula(), oldFormula);
-  api.addTransaction({ type: "investment", description: "Index fund", amount: 100, date: "2026-10-21",
+  addSavedTransaction(api, { type: "investment", description: "Index fund", amount: 100, date: "2026-10-21",
     category: "Funds", requestId: "save_custom_investment_category" });
   assert.ok(api.getData().transactions.some(entry => entry.type === "investment" && entry.category === "Funds"));
 });
@@ -6076,7 +6107,7 @@ test("group removal invalidates stale corrections and removed tags cannot be res
   api.manageChoice({ kind: "group", action: "remove", name: entry.trip, confirmed: true, requestId: "remove_used_expense_group" });
   const input = { type: "expense", description: entry.description, amount: 20, date: entry.date,
     category: entry.category, trip: entry.trip };
-  assert.throws(() => api.addTransaction({ ...input, requestId: "new_removed_expense_group" }), /Manage → Expense groups/);
+  assert.throws(() => addSavedTransaction(api, { ...input, requestId: "new_removed_expense_group" }), /Manage → Expense groups/);
   assert.throws(() => api.updateTransaction({ ...input, row: entry.row, fingerprint: entry.fingerprint,
     requestId: "stale_historical_expense_group" }), /changed/);
   const current = api.getData().transactions[0];
@@ -6296,9 +6327,9 @@ test("legacy removed payment names clear references without clearing an active d
 test("selected deletion validates all journals before writes and retries without deleting shifted rows", () => {
   const f = fixture(), api = f.context;
   api.getData();
-  const expense = api.addTransaction({type:"expense", description:"Selected expense", amount:35,
+  const expense = addSavedTransaction(api, {type:"expense", description:"Selected expense", amount:35,
     date:"2026-01-06", category:"Food", requestId:"bulk_select_expense"});
-  const income = api.addTransaction({type:"income", description:"Selected income", amount:70,
+  const income = addSavedTransaction(api, {type:"income", description:"Selected income", amount:70,
     date:"2026-01-06", category:"Food", requestId:"bulk_select_income"});
   const entries = api.getData().transactions.filter(t =>
     t.type === "expense" && t.row === expense.row || t.type === "income" && t.row === income.row)
@@ -6320,7 +6351,7 @@ test("selected deletion validates all journals before writes and retries without
 
 test("selected deletion batches consecutive rows, keeps gaps, and blocks partial replay", () => {
   const f=fixture(),api=f.context;
-  for(let i=0;i<5;i++) api.addTransaction({type:"expense",description:"Selection entry "+i,
+  for(let i=0;i<5;i++) addSavedTransaction(api, {type:"expense",description:"Selection entry "+i,
     amount:10+i,date:"2026-01-08",category:"Food",requestId:"selected_row_setup_"+i});
   const entries=api.getData().transactions.filter(t => t.type === "expense" &&
     ["Selection entry 0","Selection entry 1","Selection entry 3"].includes(t.description));
@@ -6461,7 +6492,7 @@ for (const [sourceType,type] of [["expense","investment"],["investment","expense
     const f=fixture(),api=f.context,c=f.config.layout.journal;
     api.getData();
     api.managePaymentOption({action:"add",method:"UPI",name:"Example app",requestId:"move_payment_setup_"+sourceType});
-    const created=api.addTransaction({type:sourceType,description:"Fictional move",amount:123.45,date:"2026-10-24",
+    const created=addSavedTransaction(api, {type:sourceType,description:"Fictional move",amount:123.45,date:"2026-10-24",
       category:sourceType==="expense"?"Food":"Investments",trip:sourceType==="expense"?"2026 Holiday":"",
       notes:"Preserve notes",paymentMethod:"UPI",paymentDetail:"Example app",requestId:"move_source_setup_"+sourceType});
     const source=api.getData().transactions.find(t=>t.type===sourceType&&t.row===created.row);
@@ -6738,7 +6769,7 @@ test("known descriptions discover other journals and save new entries in the mat
   const {browser:b,element:e,submitted}=await descriptionJournalBrowser();
   e('#entryDate').value='2026-10-24';e('#entryAmount').value='123.45';e('#entryNotes').value='Fictional note';
   e('#entryDescription').value='Exam';e('#entryDescription').oninput();
-  assert.match(e('#knownDescriptions').innerHTML,/Example portfolio/);
+  assert.match(e('#entryDescriptionTrigger span').textContent,/Exam/);
   assert.equal(e('#entryType').value,'expense');
   e('#entryDescription').value=' EXAMPLE PORTFOLIO ';e('#entryDescription').oninput();
   assert.equal(e('#entryType').value,'investment');assert.equal(e('#entryCategory').value,'Funds');
@@ -6766,7 +6797,7 @@ test("shared description names prefer the current journal, avoid guessing, and n
   vm.runInContext(`state.data.mappings.income.push({description:"Shared label",category:"Salary"});
     state.data.mappings.investment.push({description:"Shared label",category:"Funds"})`,b);
   e('#entryDescription').value='Shared';e('#entryDescription').oninput();
-  assert.equal([...e('#knownDescriptions').innerHTML.matchAll(/value="Shared label"/g)].length,1);
+  assert.equal(e('#entryDescriptionTrigger span').textContent,"Shared");
   e('#entryDescription').value='Shared label';e('#entryDescription').oninput();assert.equal(e('#entryType').value,'expense');
   e('#entryType').value='income';e('#entryType').onchange();e('#entryDescription').oninput();
   assert.equal(e('#entryType').value,'income');assert.equal(e('#entryCategory').value,'Salary');
@@ -6777,7 +6808,7 @@ test("shared description names prefer the current journal, avoid guessing, and n
 
 function bulkEditFixture() {
   const f=fixture(), api=f.context;
-  api.addTransaction({type:'expense',description:'Second fictional entry',amount:25,date:'2026-01-08',category:'Food',notes:'Keep this note',requestId:'bulk_edit_second_entry'});
+  addSavedTransaction(api, {type:'expense',description:'Second fictional entry',amount:25,date:'2026-01-08',category:'Food',notes:'Keep this note',requestId:'bulk_edit_second_entry'});
   return {...f,api,entries:()=>api.getData().transactions.map(({type,row,fingerprint})=>({type,row,fingerprint}))};
 }
 
@@ -6801,7 +6832,7 @@ test('bulk edit validates every fingerprint and patch before writing and allows 
   const f=bulkEditFixture(),{api}=f,entries=f.entries();
   const input={entries,changes:{amount:0},confirmed:true,requestId:'bulk_edit_validation_request'};
   const before=JSON.stringify(Object.values(f.sheets).map(s=>s.cells));
-  for(const changes of [{amount:0},{amount:-5},{amount:'bad'},{date:'2026-02-30'},{date:'2027-01-01'},{category:''},{category:'Missing'},{trip:'Missing'},{notes:'x'.repeat(f.config.limits.noteLength+1)},{paymentMethod:'Unknown'},{paymentMethod:'UPI',paymentDetail:'Unknown'}, {unsupportedField:'Forbidden'},{}]){
+  for(const changes of [{amount:0},{amount:-5},{amount:'bad'},{date:'2026-02-30'},{date:'1899-01-01'},{category:''},{category:'Missing'},{trip:'Missing'},{notes:'x'.repeat(f.config.limits.noteLength+1)},{paymentMethod:'Unknown'},{paymentMethod:'UPI',paymentDetail:'Unknown'}, {unsupportedField:'Forbidden'},{}]){
     assert.throws(()=>api.updateTransactions({...input,changes}));
   }
   assert.throws(()=>api.updateTransactions({...input,changes:{amount:10},entries:[entries[0],{...entries[1],fingerprint:'stale'}]}),/changed/);
@@ -6819,7 +6850,7 @@ test('bulk edit permits explicit clearing, preserves incomplete fields, and enfo
   f.expense.getRange(2,c.description).setValue('');f.expense.getRange(2,c.category).setValue('');
   api.updateTransactions({entries:f.entries(),changes:{notes:'',trip:'',paymentMethod:'',paymentDetail:''},confirmed:true,requestId:'bulk_edit_clear_fields'});
   assert.equal(f.expense.cells[1][c.description-1],'');assert.equal(f.expense.cells[1][c.category-1],'');
-  api.addTransaction({type:'income',description:'Fictional salary',amount:80,date:'2026-01-04',category:'Food',requestId:'bulk_edit_income_setup'});
+  addSavedTransaction(api, {type:'income',description:'Fictional salary',amount:80,date:'2026-01-04',category:'Food',requestId:'bulk_edit_income_setup'});
   const entries=f.entries();
   for(const changes of [{category:'Food'},{trip:''},{paymentMethod:'Cash'}]) assert.throws(()=>api.updateTransactions({entries,changes,confirmed:true,requestId:'bulk_edit_mixed_journals'}));
   assert.equal(api.updateTransactions({entries,changes:{amount:12},confirmed:true,requestId:'bulk_edit_mixed_amounts'}).count,3);
@@ -6827,7 +6858,7 @@ test('bulk edit permits explicit clearing, preserves incomplete fields, and enfo
 
 test('bulk edit partial failures retain retry protection',()=>{
   const f=bulkEditFixture(),{api}=f,c=f.config.layout.journal;
-  api.addTransaction({type:'expense',description:'Third fictional entry',amount:18,date:'2026-01-09',category:'Food',requestId:'bulk_edit_partial_third'});
+  addSavedTransaction(api, {type:'expense',description:'Third fictional entry',amount:18,date:'2026-01-09',category:'Food',requestId:'bulk_edit_partial_third'});
   const all=f.entries(),entries=[all[0],all[2]];
   const original=f.expense.getRange.bind(f.expense);
   f.expense.getRange=(...args)=>{const range=original(...args);if(args[0]===entries[1].row&&args[1]===c.amount)range.setValues=()=>{throw new Error('Connection lost')};return range;};
@@ -6877,7 +6908,7 @@ test('bulk edit UI requires fields and positive amounts, previews full selected 
 
 test('bulk edits batch consecutive cells, preserve gaps and formula columns, and reject stale workspaces',()=>{
   const f=bulkEditFixture(),{api}=f,c=f.config.layout.journal;
-  api.addTransaction({type:'expense',description:'Third fictional purchase',amount:18,date:'2026-01-09',category:'Food',requestId:'bulk_edit_batch_third'});
+  addSavedTransaction(api, {type:'expense',description:'Third fictional purchase',amount:18,date:'2026-01-09',category:'Food',requestId:'bulk_edit_batch_third'});
   const entries=f.entries(),initial=JSON.stringify(f.expense.cells.map(row=>row[c.duplicateIssue-1]));
   assert.throws(()=>api.updateTransactions({entries,changes:{amount:7},confirmed:true,workspaceRevision:999,requestId:'bulk_edit_wrong_workspace'}),/settings changed/);
   const start=f.expense.operations.length;
@@ -7068,17 +7099,17 @@ test('transactions cannot create a description in another journal, including edi
   const input={type:'expense',description:' PORTFOLIO Contribution ',amount:10,date:'2026-01-04',category:'Food',requestId:'unique_transaction_save'};
   api.getData();
   const before=JSON.stringify(Object.values(f.sheets).map(s=>s.cells));
-  assert.throws(()=>api.addTransaction(input),/already belongs to Investments/);
+  assert.throws(()=>addSavedTransaction(api, input),/already belongs to Investments/);
   const entry=api.getData().transactions[0];
   assert.throws(()=>api.updateTransaction({...input,row:entry.row,fingerprint:entry.fingerprint,requestId:'unique_transaction_edit'}),/already belongs to/);
   assert.equal(JSON.stringify(Object.values(f.sheets).map(s=>s.cells)),before);
   assert.equal(f.properties['request:'+input.requestId],undefined);
-  assert.equal(api.addTransaction({...input,description:'Distinct purchase'}).ok,true);
+  assert.equal(addSavedTransaction(api, {...input,description:'Distinct purchase'}).ok,true);
 });
 
 test('moving a transaction preserves its historical name without creating a duplicate saved description',()=>{
   const f=fixture(),api=f.context;
-  const created=api.addTransaction({type:'expense',description:'Fictional journal move',amount:30,date:'2026-01-04',category:'Food',requestId:'unique_move_setup'});
+  const created=addSavedTransaction(api, {type:'expense',description:'Fictional journal move',amount:30,date:'2026-01-04',category:'Food',requestId:'unique_move_setup'});
   const current=api.getData().transactions.find(t=>t.type==='expense'&&t.row===created.row);
   const result=api.updateTransaction({...current,sourceType:'expense',type:'investment',category:'Investments',requestId:'unique_move_transaction'});
   const data=api.getData();
@@ -7091,7 +7122,7 @@ test('moving a transaction preserves its historical name without creating a dupl
 
 test('bulk description edits update selected records only, preserve other fields and mappings, and replay safely',()=>{
   const f=bulkEditFixture(),{api}=f,c=f.config.layout.journal;
-  api.addTransaction({type:'expense',description:'Keep separate record',amount:18,date:'2026-01-09',category:'Food',requestId:'bulk_description_unselected'});
+  addSavedTransaction(api, {type:'expense',description:'Keep separate record',amount:18,date:'2026-01-09',category:'Food',requestId:'bulk_description_unselected'});
   const before=api.getData(),entries=f.entries().slice(0,2),other=before.transactions.find(t=>t.row===4);
   const input={entries,changes:{description:'  Corrected purchase  '},confirmed:true,requestId:'bulk_description_correct'};
   const start=f.expense.operations.length;
@@ -7111,7 +7142,7 @@ test('bulk description edits update selected records only, preserve other fields
 test('bulk description validation rejects blanks, oversized names, cross-journal conflicts, mixed journals, and stale rows before writes',()=>{
   const f=bulkEditFixture(),{api}=f;
   api.addLookupOption({kind:'description',type:'investment',name:'Fictional fund',category:'Investments',requestId:'bulk_description_other_owner'});
-  api.addTransaction({type:'income',description:'Fictional salary',category:'Food',amount:90,date:'2026-01-06',requestId:'bulk_description_mixed_setup'});
+  addSavedTransaction(api, {type:'income',description:'Fictional salary',category:'Food',amount:90,date:'2026-01-06',requestId:'bulk_description_mixed_setup'});
   const entries=f.entries().filter(t=>t.type==='expense'),input={entries,changes:{description:''},confirmed:true,requestId:'bulk_description_validation'};
   const snapshot=JSON.stringify(Object.values(f.sheets).map(s=>s.cells));
   for(const description of ['', '  ',null,42,'x'.repeat(f.config.limits.descriptionLength+1),' FICTIONAL FUND '])assert.throws(()=>api.updateTransactions({...input,changes:{description}}));
@@ -7347,8 +7378,119 @@ test("monthly automatic entries catch up once, require review, and survive recei
 
 test("automatic dates handle leap years and future dates", () => {
   const api = fixture().context;
-  assert.deepEqual(Array.from(api.automaticDueDates_("2028-01-31", "2028-02-29", 2028)), ["2028-01-31", "2028-02-29"]);
-  assert.equal(api.automaticDueDates_("2026-12-23", "2026-12-03", 2026).length, 0);
+  assert.deepEqual(Array.from(api.automaticDueDates_("2028-01-31", "2028-02-29")), ["2028-01-31", "2028-02-29"]);
+  assert.equal(api.automaticDueDates_("2026-12-23", "2026-12-03").length, 0);
+});
+
+test("automatic recurrence distinguishes calendar months from exact weeks across year boundaries", () => {
+  const api = fixture().context;
+  const due = (...args) => Array.from(api.automaticDueDates_(...args));
+  assert.deepEqual(due("2026-01-31", "2026-05-31", 2, "months"), ["2026-01-31", "2026-03-31", "2026-05-31"]);
+  assert.deepEqual(due("2026-01-31", "2026-12-31", 3, "months"), ["2026-01-31", "2026-04-30", "2026-07-31", "2026-10-31"]);
+  assert.deepEqual(due("2028-02-29", "2029-12-31", 12, "months"), ["2028-02-29", "2029-02-28"]);
+  assert.deepEqual(due("2026-01-01", "2026-03-01", 4, "weeks"), ["2026-01-01", "2026-01-29", "2026-02-26"]);
+  assert.deepEqual(due("2026-03-01", "2026-03-22", 1, "weeks"), ["2026-03-01", "2026-03-08", "2026-03-15", "2026-03-22"]);
+  assert.deepEqual(due("2026-12-28", "2027-02-01", 1, "weeks"), ["2026-12-28", "2027-01-04", "2027-01-11", "2027-01-18", "2027-01-25", "2027-02-01"]);
+  assert.deepEqual(due("2026-01-31", "2026-12-31", 5, "months"), ["2026-01-31", "2026-06-30", "2026-11-30"]);
+  assert.deepEqual(due("2026-04-01", "2026-03-31", 1, "weeks"), []);
+});
+
+test("automatic recurrence validation rejects invalid inputs before storing a schedule", () => {
+  const f = fixture(), api = f.context;
+  const data = api.getData();
+  const input = { action: "save", type: "expense", description: data.mappings.expense[0].description,
+    category: "Food", amount: 19, firstDate: "2026-12-23" };
+  for (const repeatEvery of [0, -1, 1.5, 121, "", "invalid"]) {
+    assert.throws(() => api.saveAutomaticEntry({ ...input, repeatEvery, repeatUnit: "weeks", requestId: crypto.randomUUID() }), /repeat interval/);
+  }
+  assert.throws(() => api.saveAutomaticEntry({ ...input, repeatEvery: 1, repeatUnit: "days", requestId: crypto.randomUUID() }), /repeat interval/);
+  assert.equal(api.automaticEntries_(f.book).length, 0);
+});
+
+test("weekly occurrences share a month without collisions and never replay after deletion", () => {
+  const f = fixture(), api = f.context;
+  const data = api.getData(), description = data.mappings.expense[0].description;
+  api.automaticToday_ = () => "2026-01-29";
+  const requestId = crypto.randomUUID();
+  api.saveAutomaticEntry({ action: "save", type: "expense", description, category: "Food", amount: 19,
+    firstDate: "2026-01-01", repeatEvery: 4, repeatUnit: "weeks", requestId });
+  let entries = api.getData().transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:"));
+  assert.deepEqual(Array.from(entries, entry => entry.date), ["2026-01-01", "2026-01-29"]);
+  assert.ok(entries.every(entry => entry.issues.includes("Automatic entry awaiting review")));
+  const receipts = f.sheets[f.config.automaticRunsSheet].getRange(2, 1, 2, 3).getValues();
+  assert.deepEqual(receipts.map(row => row[0]), [requestId + ":2026-01-01", requestId + ":2026-01-29"]);
+  api.deleteTransaction({ type: entries[0].type, row: entries[0].row, fingerprint: entries[0].fingerprint,
+    confirmed: true, requestId: crypto.randomUUID() });
+  entries = api.getData().transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:"));
+  assert.deepEqual(Array.from(entries, entry => entry.date), ["2026-01-29"]);
+  api.saveAutomaticEntry({ action: "pause", id: requestId, requestId: crypto.randomUUID() });
+  assert.equal(api.automaticEntries_(f.book)[0].repeatEvery, 4);
+  assert.equal(api.automaticEntries_(f.book)[0].repeatUnit, "weeks");
+});
+
+test("legacy monthly schedules and receipts remain valid when recurrence columns are added", () => {
+  const f = fixture(), api = f.context;
+  const data = api.getData(), description = data.mappings.expense[0].description;
+  const id = crypto.randomUUID();
+  api.automaticToday_ = () => "2026-01-31";
+  api.saveAutomaticEntry({ action: "save", type: "expense", description, category: "Food", amount: 19,
+    firstDate: "2026-01-31", requestId: id });
+  api.getData();
+  const schedules = f.sheets[f.config.automaticEntriesSheet];
+  schedules.cells.forEach(row => row.splice(12)); // Original 12-column workbook.
+  const runs = f.sheets[f.config.automaticRunsSheet];
+  runs.cells[1][0] = id + ":2026-01"; // Original monthly receipt key.
+  runs.cells[1][2] = new Date("2026-01-30T18:30:00Z");
+  assert.equal(api.automaticEntries_(f.book)[0].repeatEvery, 1);
+  assert.equal(api.automaticEntries_(f.book)[0].repeatUnit, "months");
+  assert.equal(api.getData().transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")).length, 1);
+  api.saveAutomaticEntry({ action: "save", id, type: "expense", description, category: "Food", amount: 19,
+    firstDate: "2026-01-31", repeatEvery: 1, repeatUnit: "weeks", requestId: crypto.randomUUID() });
+  assert.equal(schedules.getMaxColumns(), 15);
+  assert.deepEqual(schedules.cells[0].slice(12), ["Repeat every", "Repeat unit", "End date"]);
+  api.automaticToday_ = () => "2026-02-07";
+  assert.deepEqual(Array.from(api.getData().transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")), entry => entry.date), ["2026-01-31", "2026-02-07"]);
+});
+
+test("weekly backlog remains bounded and resumes without duplicated occurrences", () => {
+  const f = fixture(), api = f.context;
+  const data = api.getData();
+  api.automaticToday_ = () => "2026-12-31";
+  api.saveAutomaticEntry({ action: "save", type: "expense", description: data.mappings.expense[0].description,
+    category: "Food", amount: 19, firstDate: "2026-01-01", repeatEvery: 1, repeatUnit: "weeks", requestId: crypto.randomUUID() });
+  let dataAfter = api.getData();
+  assert.equal(dataAfter.transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")).length, 24);
+  assert.match(dataAfter.automaticErrors.join(" "), /More automatic entries/);
+  api.getData();
+  dataAfter = api.getData();
+  const dates = Array.from(dataAfter.transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")), entry => entry.date);
+  assert.equal(dates.length, 53);
+  assert.equal(new Set(dates).size, 53);
+  assert.equal(dataAfter.automaticErrors.length, 0);
+});
+
+test("interrupted recurrence edits stay inactive and malformed stored intervals do not generate entries", () => {
+  const f = fixture(), api = f.context;
+  const data = api.getData(), id = crypto.randomUUID();
+  const input = { action: "save", type: "expense", description: data.mappings.expense[0].description,
+    category: "Food", amount: 19, firstDate: "2026-12-23" };
+  api.saveAutomaticEntry({ ...input, requestId: id });
+  const literal = api.literal_;
+  api.literal_ = (range, value) => {
+    if (value === "weeks") throw new Error("Sample interrupted schedule write");
+    return literal(range, value);
+  };
+  assert.throws(() => api.saveAutomaticEntry({ ...input, id, repeatEvery: 4, repeatUnit: "weeks", requestId: crypto.randomUUID() }), /interrupted/);
+  api.literal_ = literal;
+  api.automaticToday_ = () => "2026-12-31";
+  assert.equal(api.automaticEntries_(f.book)[0].active, false);
+  assert.equal(api.getData().transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")).length, 0);
+  const sheet = f.sheets[f.config.automaticEntriesSheet];
+  sheet.getRange(2, 11).setValue("Yes");
+  sheet.getRange(2, 13).setValue(0);
+  const result = api.getData();
+  assert.match(result.automaticErrors.join(" "), /repeat interval/);
+  assert.equal(result.transactions.filter(entry => entry.reviewNote.startsWith("Automatic entry:")).length, 0);
 });
 
 test("automatic partial writes remain blocked and expose an uncertain result on refresh", () => {
@@ -7423,7 +7565,7 @@ test('group statuses initialize existing tags once, start new groups on save, an
   assert.equal(data.groupStatuses.find(record => record.name === 'Sample event').status, 'Not started');
   const request = { type: 'expense', description: 'Sample event payment', category: 'Food', amount: 15,
     date: '2026-02-03', trip: 'Sample event', requestId: crypto.randomUUID() };
-  api.addTransaction(request); api.addTransaction(request);
+  addSavedTransaction(api, request); addSavedTransaction(api, request);
   data = api.getData();
   assert.equal(data.groupStatuses.find(record => record.name === 'Sample event').status, 'In progress');
   const entries = data.transactions.filter(entry => entry.trip === 'Sample event');
@@ -7443,17 +7585,17 @@ test('completed groups reject new assignments, retain existing tags during corre
   api.setGroupStatus(complete); api.setGroupStatus(complete);
   const input = { type: 'expense', description: 'Sample blocked payment', amount: 12, date: '2026-02-03',
     category: 'Food', trip: name, requestId: crypto.randomUUID() };
-  assert.throws(() => api.addTransaction(input), /completed/);
+  assert.throws(() => addSavedTransaction(api, input), /completed/);
   assert.equal(api.getSubmissionStatus({ requestId: input.requestId, workspaceRevision: 1 }).status, 'notStarted');
   const transaction = data.transactions.find(entry => entry.type === 'expense');
-  assert.throws(() => api.addTransaction({ ...input, row: transaction.row, fingerprint: transaction.fingerprint, requestId: crypto.randomUUID() }), /completed/);
+  assert.throws(() => addSavedTransaction(api, { ...input, row: transaction.row, fingerprint: transaction.fingerprint, requestId: crypto.randomUUID() }), /completed/);
   api.updateTransaction({ ...transaction, amount: 65, requestId: crypto.randomUUID() });
   data = api.getData();
   assert.equal(data.transactions.find(entry => entry.type === 'expense').trip, name);
   assert.equal(data.groupStatuses.find(record => record.name === name).status, 'Completed');
   api.setGroupStatus({ name, previousStatus: 'Completed', status: 'Not started', requestId: crypto.randomUUID() });
   assert.equal(api.getData().groupStatuses.find(record => record.name === name).status, 'Not started');
-  api.addTransaction({ ...input, requestId: crypto.randomUUID() });
+  addSavedTransaction(api, { ...input, requestId: crypto.randomUUID() });
   assert.equal(api.getData().groupStatuses.find(record => record.name === name).status, 'In progress');
 });
 
@@ -7549,4 +7691,91 @@ test('transaction form preferences reject malformed, stale and unauthorized upda
   f.setActiveEmail('another.owner@example.test');
   assert.throws(() => api.saveTransactionFormOptions(input), /private to the owner/);
   assert.equal(f.getLockCount(), 0);
+});
+
+for (const type of ['expense', 'income', 'investment']) {
+  test(`${type} new transactions require a saved description and store its canonical spelling`, () => {
+    const f = fixture(), api = f.context, revision = api.getData().workspaceRevision;
+    const category = api.getData().categories[type][0];
+    const input = { type, description: ' unsaved fictional label ', category, amount: 10,
+      date: '2026-12-15', requestId: 'saved_description_only_' + type, workspaceRevision: revision };
+    const before = JSON.stringify(Object.fromEntries(Object.entries(f.sheets).map(([name, sheet]) => [name, sheet.cells])));
+    // Raw endpoint: this assertion deliberately does not use the setup helper.
+    assert.throws(() => api.addTransaction(input), /Choose a saved description/);
+    assert.equal(f.properties['request:' + input.requestId], undefined);
+    assert.equal(JSON.stringify(Object.fromEntries(Object.entries(f.sheets).map(([name, sheet]) => [name, sheet.cells]))), before);
+    api.addLookupOption({ kind: 'description', type, name: 'Saved fictional label', category,
+      requestId: 'save_fictional_description_' + type });
+    const result = api.addTransaction({ ...input, description: '  sAVED FICTIONAL LABEL  ' });
+    const sheet = f.sheets[f.resolve(f.config.sheets[type])];
+    assert.equal(sheet.cells[result.row - 1][f.config.layout.journal.description - 1], 'Saved fictional label');
+    assert.equal(api.addTransaction({ ...input, description: 'Saved fictional label' }).row, result.row);
+    assert.equal(api.getData().mappings[type].filter(row => row.description === 'Saved fictional label').length, 1);
+  });
+}
+
+
+test("initial reports use the workbook-time-zone current year instead of the legacy setup year", () => {
+  const f = fixture({ apply: config => { config.year = 2020; } });
+  const currentYear = Number(f.rawContext.Utilities.formatDate(new Date(), f.book.getSpreadsheetTimeZone()).slice(0, 4));
+  const data = f.rawContext.getData();
+  assert.equal(data.config.year, currentYear);
+  assert.equal(data.config.currentYear, currentYear);
+  assert.equal(f.rawContext.getData({ year: 2020 }).transactions.length, 1);
+  assert.ok(data.years.includes(2020));
+});
+
+
+test("profile reporting years control the picker without deleting hidden history", () => {
+  const f = fixture(), api = f.rawContext;
+  prepareProfileWorkbook(f);
+  api.getData({ year: 2026 }); // Initialize existing metadata before comparing journal contents.
+  const original = JSON.stringify(f.expense.cells);
+  api.saveWorkspaceSettings(profileInput(f, { reportingYears: [2028, 2027, 2028] }));
+  assert.deepEqual(Array.from(api.getWorkspaceSettings().reportingYears), [2027, 2028]);
+  const data = api.getData();
+  assert.deepEqual(Array.from(data.years), [2028, 2027]);
+  assert.ok([2027, 2028].includes(data.config.year));
+  assert.equal(api.getData({ year: 2026 }).config.year, data.config.year);
+  assert.equal(JSON.stringify(f.expense.cells), original);
+  api.saveWorkspaceSettings(profileInput(f, { revision: 2, reportingYears: [2026] }));
+  assert.equal(api.getData().transactions.length, 1);
+  assert.deepEqual(Array.from(api.getData().years), [2026]);
+  api.saveWorkspaceSettings(profileInput(f, { revision: 3 }));
+  assert.deepEqual(Array.from(api.getWorkspaceSettings().reportingYears), [2026]);
+});
+
+test("invalid reporting years leave profile settings and workbook data unchanged", () => {
+  for (const reportingYears of [[], [0], [1899], [10000], [2026.5], [null], ["bad"], "2026, 2027", Array(101).fill(2026)]) {
+    const f = fixture(), api = f.rawContext;
+    prepareProfileWorkbook(f);
+    const before = f.properties["kashlo:workspace:v1"], cells = JSON.stringify(f.expense.cells);
+    assert.throws(() => api.saveWorkspaceSettings(profileInput(f, { reportingYears })), /reporting years|Choose a year/);
+    assert.equal(f.properties["kashlo:workspace:v1"], before);
+    assert.equal(JSON.stringify(f.expense.cells), cells);
+  }
+});
+
+
+test("legacy dashboard migration breaks the selected-month cycle and removes assigned-year titles", () => {
+  const f = fixture({ legacy: true }), api = f.rawContext;
+  prepareProfileWorkbook(f);
+  const dashboard = f.sheets[f.resolve(f.config.dashboardSheet)];
+  dashboard.getRange(1, 1).setFormula(`=IF('Start here'!$B$16="","Dashboard",'Start here'!$B$16&" Dashboard")`);
+  dashboard.getRange(3, 2).setFormula("=A12");
+  const getRange = dashboard.getRange.bind(dashboard), selectedDate = 46539;
+  dashboard.getRange = (...args) => {
+    const range = getRange(...args);
+    if (args[0] === 3 && args[1] === 2) {
+      const values = range.getValues;
+      range.getValues = () => range.getFormula() === "=A12" ? [[selectedDate]] : values();
+    }
+    return range;
+  };
+  api.ensureMultiYearWorkbook_(f.book);
+  assert.equal(dashboard.getRange(3, 2).getFormula(), "");
+  assert.equal(dashboard.getRange(3, 2).getValues()[0][0], selectedDate);
+  assert.equal(dashboard.getRange(1, 1).getFormula(), "");
+  assert.equal(dashboard.getRange(1, 1).getValues()[0][0], "Dashboard");
+  assert.equal(dashboard.getRange(12, 1).getFormula(), "=DATE(YEAR($B$3),1,1)");
 });

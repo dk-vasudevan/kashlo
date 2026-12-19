@@ -49,6 +49,7 @@ function getWorkspaceSettings() {
     locale: saved?.locale || "",
     timeZone: saved?.timeZone || "",
     year: saved?.year || new Date().getFullYear(),
+    reportingYears: saved?.reportingYears || null,
   };
 }
 // Owner-installation preferences only; transaction records and workbook schema stay unchanged.
@@ -81,100 +82,11 @@ function workbookId_(value) {
   if (/^[a-zA-Z0-9_-]{20,}$/.test(text)) return text;
   throw new Error("Enter a Google Sheets workbook URL or ID.");
 }
-// A workbook is assigned once. A fresh template is the only workbook setup may rename.
-function workbookYearPlan_(book, year, previous, spreadsheetId) {
-  if (
-    previous &&
-    previous.spreadsheetId === spreadsheetId &&
-    previous.year !== year
-  )
-    throw new Error(
-      "Use a fresh Kashlo workbook and a new deployment for another year. Existing records stay in their original year.",
-    );
-  const schema = FINANCE.workbookYear;
-  const guide = schema && book.getSheetByName(schema.sheet);
-  if (
-    !guide ||
-    guide.getRange(schema.row, schema.labelColumn).getValues()[0][0] !==
-      "Workbook year"
-  )
-    return null; // Older prepared workbooks keep their existing names and formulas.
-  const cell = guide.getRange(schema.row, schema.yearColumn);
-  const assigned = cell.getValues()[0][0];
-  if (assigned !== "") {
-    if (Number(assigned) !== year)
-      throw new Error(
-        "This workbook belongs to " +
-          assigned +
-          ". Use a fresh Kashlo copy for another year.",
-      );
-    return null;
-  }
-  for (const template of Object.values(FINANCE.sheets)) {
-    const sheet = book.getSheetByName(template);
-    if (!sheet)
-      throw new Error(
-        "Use a fresh, unconfigured Kashlo template for this year.",
-      );
-    const c = FINANCE.layout.journal;
-    const columns = [
-      c.description,
-      c.amount,
-      c.date,
-      c.notes,
-      c.trip,
-      c.decision,
-      c.reviewNote,
-      c.paymentMethod,
-      c.paymentDetail,
-    ];
-    const values = sheet
-      .getRange(
-        c.firstDataRow,
-        1,
-        sheet.getMaxRows() - c.firstDataRow + 1,
-        Math.max(...columns),
-      )
-      .getValues();
-    if (
-      values.some((row) =>
-        columns.some((column) => String(row[column - 1] ?? "").trim()),
-      )
-    )
-      throw new Error(
-        "This unconfigured workbook contains entries. Use an empty Kashlo template; no records were changed.",
-      );
-  }
-  const renames = book
-    .getSheets()
-    .filter((sheet) => sheet.getName().includes("{year}"))
-    .map((sheet) => ({
-      sheet,
-      before: sheet.getName(),
-      after: sheet.getName().replace(/\{year\}/g, String(year)),
-    }));
-  if (renames.some((item) => book.getSheetByName(item.after)))
-    throw new Error(
-      "Year-specific tabs already exist. Use a fresh Kashlo template.",
-    );
-  return { cell, renames };
-}
-function applyWorkbookYear_(plan, year) {
-  if (!plan) return;
-  for (const item of plan.renames) item.sheet.setName(item.after);
-  plan.cell.setValue(year);
-}
-function restoreWorkbookYear_(plan) {
-  if (!plan) return;
-  plan.cell.clearContent();
-  for (const item of plan.renames.slice().reverse())
-    if (item.sheet.getName() !== item.before) item.sheet.setName(item.before);
-}
-function validateWorkspaceWorkbook_(book, year, unassigned = false) {
+function validateWorkspaceWorkbook_(book) {
   const missing = [];
   const required = [
     ...Object.values(FINANCE.sheets).map((template) => ({
-      name: template.replace(/\{year\}/g, String(year)),
+      name: sheetName_(template),
       template,
       rows: FINANCE.layout.journal.firstDataRow,
       columns: Math.max(
@@ -194,7 +106,7 @@ function validateWorkspaceWorkbook_(book, year, unassigned = false) {
       ),
     })),
     {
-      name: FINANCE.dashboardSheet.replace(/\{year\}/g, String(year)),
+      name: sheetName_(FINANCE.dashboardSheet),
       template: FINANCE.dashboardSheet,
       rows: FINANCE.layout.dashboard.firstMonthRow + 11,
       columns: FINANCE.layout.dashboard.statusColumn,
@@ -202,18 +114,16 @@ function validateWorkspaceWorkbook_(book, year, unassigned = false) {
   ];
   required.forEach(({ name, template, rows, columns }) => {
     const sheet =
-      book.getSheetByName(name) ||
-      (unassigned && template && book.getSheetByName(template));
+      findWorkbookSheet_(book, template || name);
     if (!sheet) missing.push(name);
     else if (sheet.getMaxRows() < rows || sheet.getMaxColumns() < columns)
       missing.push(name + " (required rows/columns are missing)");
   });
   if (!missing.length) {
     Object.values(FINANCE.sheets).forEach((template) => {
-      const name = template.replace(/\{year\}/g, String(year));
+      const name = sheetName_(template);
       const sheet =
-        book.getSheetByName(name) ||
-        (unassigned && book.getSheetByName(template));
+        findWorkbookSheet_(book, template);
       if (
         !sheet
           .getRange(
@@ -229,9 +139,7 @@ function validateWorkspaceWorkbook_(book, year, unassigned = false) {
     throw new Error(
       "This workbook is missing the required Kashlo layout: " +
         missing.join(", ") +
-        ". Use a compatible Kashlo workbook for " +
-        year +
-        ".",
+        ". Use a compatible Kashlo workbook.",
     );
 }
 function saveWorkspaceSettings(input) {
@@ -250,7 +158,8 @@ function saveWorkspaceSettings(input) {
         .toUpperCase(),
       locale = String(input.locale || "").trim(),
       timeZone = String(input.timeZone || "").trim(),
-      year = Number(input.year),
+      year = Number(input.year ?? previous?.year ?? new Date().getUTCFullYear()),
+      reportingYears = input.reportingYears === undefined ? previous?.reportingYears : checkedReportingYears_(input.reportingYears),
       spreadsheetId = workbookId_(input.workbook);
     if (
       !ownerName ||
@@ -293,8 +202,7 @@ function saveWorkspaceSettings(input) {
         "This Google account cannot open that workbook. Check its URL and access.",
       );
     }
-    const yearPlan = workbookYearPlan_(book, year, previous, spreadsheetId);
-    validateWorkspaceWorkbook_(book, year, !!yearPlan);
+    validateWorkspaceWorkbook_(book);
     const record = {
       ownerEmail: normalized_(Session.getEffectiveUser().getEmail()),
       ownerName,
@@ -310,6 +218,7 @@ function saveWorkspaceSettings(input) {
       locale: Intl.getCanonicalLocales(locale)[0],
       timeZone,
       year,
+      reportingYears,
       transactionFormOptions: previous?.transactionFormOptions,
       revision: (previous?.revision || 0) + 1,
     };
@@ -323,14 +232,11 @@ function saveWorkspaceSettings(input) {
       );
     }
     try {
-      applyWorkbookYear_(yearPlan, year);
-      validateWorkspaceWorkbook_(book, year);
       PropertiesService.getScriptProperties().setProperty(
         WORKSPACE_SETTINGS_KEY_,
         JSON.stringify(record),
       );
     } catch (error) {
-      restoreWorkbookYear_(yearPlan);
       if (previousZone !== timeZone) book.setSpreadsheetTimeZone(previousZone);
       throw error;
     }
@@ -377,19 +283,37 @@ function validateConfig_() {
     throw new Error("Complete Profile & settings to connect your workbook.");
 }
 
-// Resolve year placeholders without requiring sheet names to follow one naming convention.
+// Canonical names are shared by every year. Legacy prepared templates remain compatible.
 function sheetName_(template) {
-  return template.replace(/\{year\}/g, String(workspaceConfig_().year));
+  return template.replace(/\{year\}/g, "").replace(/\s+/g, " ").trim();
 }
-
+function findWorkbookSheet_(book, template, allSheets) {
+  const canonical = sheetName_(template);
+  if (!template.includes("{year}")) return book.getSheetByName(canonical);
+  const escaped = template.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\{year\\\}/g, "(?:[0-9]{4}|\\{year\\})");
+  const pattern = new RegExp("^" + escaped + "$"), matches = (allSheets || book.getSheets()).filter(sheet =>
+    sheet.getName() === canonical || pattern.test(sheet.getName()));
+  if (matches.length > 1) throw new Error("Multiple worksheets match " + canonical + ". Keep one shared journal/report before connecting; no rows were merged.");
+  return matches[0] || null;
+}
 function requiredSheet_(book, template) {
-  const name = sheetName_(template),
-    sheet = book.getSheetByName(name);
-  if (!sheet)
-    throw new Error("Worksheet not found: " + name + ". Check Config.gs.");
+  const sheet = book.getSheetByName(sheetName_(template)) || findWorkbookSheet_(book, template);
+  if (!sheet) throw new Error("Worksheet not found: " + sheetName_(template) + ". Check Config.gs.");
   return sheet;
 }
-
+function checkedYear_(value) {
+  const year = Number(value);
+  if (!Number.isInteger(year) || year < 1900 || year > 9999) throw new Error("Choose a year from 1900 to 9999.");
+  return year;
+}
+function checkedReportingYears_(values) {
+  if (!Array.isArray(values) || !values.length || values.length > 100)
+    throw new Error("Enter 1 to 100 reporting years, separated by commas.");
+  return [...new Set(values.map(checkedYear_))].sort((a, b) => a - b);
+}
+function currentWorkbookYear_(book) {
+  return Number(Utilities.formatDate(new Date(), book.getSpreadsheetTimeZone(), "yyyy-MM-dd").slice(0, 4));
+}
 // Read enough columns for configured inputs, formula checks, reviews, and fingerprints.
 function journalWidth_() {
   const columns = workspaceConfig_().layout.journal;
@@ -424,14 +348,14 @@ function mappingRows_(sheet, extraColumns = []) {
 
 // Send only presentation settings to the authorized browser, never the full server config.
 // Use the workbook time zone for today's date; other years start on January 1.
-function clientConfig_(zone) {
-  const today = Utilities.formatDate(new Date(), zone, "yyyy-MM-dd");
+function clientConfig_(zone, selectedYear, today = Utilities.formatDate(new Date(), zone, "yyyy-MM-dd")) {
   const defaultDate =
-    Number(today.slice(0, 4)) === workspaceConfig_().year
+    Number(today.slice(0, 4)) === selectedYear
       ? today
-      : workspaceConfig_().year + "-01-01";
+      : selectedYear + "-01-01";
   return {
-    year: workspaceConfig_().year,
+    year: selectedYear,
+    currentYear: Number(today.slice(0, 4)),
     ...workspaceConfig_().display,
     categories: workspaceConfig_().categories,
     reviewHelp: workspaceConfig_().reviewHelp,
@@ -470,19 +394,153 @@ function authorize_() {
 function book_() {
   validateConfig_();
   const book = SpreadsheetApp.openById(workspaceConfig_().spreadsheetId);
-  const schema = FINANCE.workbookYear;
-  const guide = schema && book.getSheetByName(schema.sheet);
-  if (
-    guide &&
-    guide.getRange(schema.row, schema.labelColumn).getValues()[0][0] ===
-      "Workbook year" &&
-    Number(guide.getRange(schema.row, schema.yearColumn).getValues()[0][0]) !==
-      workspaceConfig_().year
-  )
-    throw new Error(
-      "The workbook year does not match this app. Restore its assigned year or connect the correct yearly workbook.",
-    );
+  ensureMultiYearWorkbook_(book);
   return book;
+}
+// A single, retryable schema upgrade, under the same script lock as all workbook writes.
+// Backups and migration markers remain private to this installation; no extra OAuth scope.
+function ensureMultiYearWorkbook_(book) {
+  const store = PropertiesService.getScriptProperties();
+  const key = "kashlo:multi-year:v1:" + workspaceConfig_().spreadsheetId;
+  const state = JSON.parse(store.getProperty(key) || "{}");
+  if (state.complete) return;
+  const all = book.getSheets();
+  const templates = [...Object.values(FINANCE.sheets), FINANCE.dashboardSheet, FINANCE.reviewSheet,
+    FINANCE.groupSummarySheet, "{year} Expense Summary", "{year} Income Summary"].filter(Boolean);
+  const plans = templates.map(template => ({ sheet: findWorkbookSheet_(book, template, all), name: sheetName_(template) }))
+    .filter(plan => plan.sheet);
+  validateWorkspaceWorkbook_(book);
+  const c = FINANCE.layout.journal;
+  if (!state.backupUrl) {
+    const populated = Object.values(FINANCE.sheets).some(template => {
+      const sheet = findWorkbookSheet_(book, template, all);
+      return sheet.getRange(c.firstDataRow, 1, sheet.getMaxRows() - c.firstDataRow + 1, Math.min(journalWidth_(), sheet.getMaxColumns()))
+        .getValues().some(row => row[c.description - 1] || row[c.amount - 1] !== "" || row[c.date - 1]);
+    });
+    if (populated) {
+      state.backupUrl = book.copy("Kashlo backup before multi-year upgrade").getUrl();
+      store.setProperty(key, JSON.stringify(state));
+    }
+  }
+  const dashboard = findWorkbookSheet_(book, FINANCE.dashboardSheet, all);
+  // Save the old twelve decisions before replacing their report cells with year-aware lookups.
+  const monthStorage = book.getSheetByName(FINANCE.monthReviewSheet);
+  if (monthStorage) {
+    const headers = monthStorage.getRange(1, 1, 1, 3).getValues()[0];
+    if (headers.some((value, index) => value && value !== ["Year", "Month", "Status"][index]))
+      throw new Error("Month Review must have Year, Month, and Status columns. No existing records were replaced.");
+  }
+  if (!state.legacyStatuses && !monthStorage) {
+    const journalName = findWorkbookSheet_(book, FINANCE.sheets.expense, all).getName();
+    state.legacyYear = Number(journalName.match(/^(\d{4})\s/)?.[1]) || workspaceConfig_().year;
+    state.legacyStatuses = dashboard.getRange(FINANCE.layout.dashboard.firstMonthRow,
+      FINANCE.layout.dashboard.statusColumn, 12, 1).getDisplayValues().flat();
+    store.setProperty(key, JSON.stringify(state));
+  }
+  const monthSheet = automaticStorage_(book, FINANCE.monthReviewSheet, ["Year", "Month", "Status"]);
+  if (!monthStorage) {
+    if (monthSheet.getMaxColumns() > 3) monthSheet.deleteColumns(4, monthSheet.getMaxColumns() - 3);
+    if (monthSheet.getMaxRows() > 250) monthSheet.deleteRows(251, monthSheet.getMaxRows() - 250);
+    monthSheet.setFrozenRows(1);
+  }
+  const existing = monthReviewRows_(book);
+  (state.legacyStatuses || []).forEach((status, month) => {
+    if (FINANCE.monthStatuses.includes(status) && !existing.some(row => Number(row[0]) === state.legacyYear && Number(row[1]) === month + 1)) {
+      const row = monthSheet.getLastRow() + 1;
+      if (row > monthSheet.getMaxRows()) monthSheet.insertRowsAfter(monthSheet.getMaxRows(), 250);
+      monthSheet.getRange(row, 1, 1, 2).setValues([[state.legacyYear, month + 1]]);
+      literal_(monthSheet.getRange(row, 3), status);
+    }
+  });
+  const names = new Map(plans.map(plan => [plan.sheet.getName(), plan.name]));
+  for (const plan of plans) if (plan.sheet.getName() !== plan.name) plan.sheet.setName(plan.name);
+  const dateRule = SpreadsheetApp.newDataValidation().requireDateBetween(
+    new Date(Date.UTC(1900, 0, 1)), new Date(Date.UTC(9999, 11, 31))).setAllowInvalid(false).build();
+  const capacities = new Map();
+  Object.keys(FINANCE.sheets).forEach(type => {
+    const sheet = sheet_(book, type);
+    if (sheet.getMaxColumns() < journalWidth_()) sheet.insertColumnsAfter(sheet.getMaxColumns(), journalWidth_() - sheet.getMaxColumns());
+    sheet.getRange(c.firstDataRow, c.date, sheet.getMaxRows() - c.firstDataRow + 1, 1).setDataValidation(dateRule);
+    refreshDateArrays_(sheet);
+    installDuplicateArray_(sheet);
+    capacities.set(sheetName_(FINANCE.sheets[type]), { before: sheet.getMaxRows(), after: sheet.getMaxRows() });
+  });
+  const dashboardName = sheetName_(FINANCE.dashboardSheet).replace(/'/g, "''");
+  for (const plan of plans.filter(plan => !Object.values(FINANCE.sheets).map(sheetName_).includes(plan.name))) {
+    const sheet = plan.sheet;
+    const block = sheet.getRange(1, 1, sheet.getMaxRows(), sheet.getMaxColumns());
+    const formulas = block.getFormulas();
+    formulas.forEach((row, r) => row.forEach((formula, col) => {
+      if (!formula) return;
+      // Only formula references and DATE's year argument change; quoted user text is untouched.
+      let next = formula.replace(/"(?:[^"]|"")*"|'((?:[^']|'')+)'!/g, (match, name) =>
+        name && names.has(name.replace(/''/g, "'")) ? "'" + names.get(name.replace(/''/g, "'")).replace(/'/g, "''") + "'!" : match);
+      next = next.replace(/"(?:[^"]|"")*"|DATE\(\s*(?:\d{4}|\{year\})\s*,/gi, match => match.startsWith('"') ? match :
+        "DATE(YEAR('" + dashboardName + "'!$B$3),");
+      next = boundJournalFormula_(next, capacities);
+      if (next !== formula) sheet.getRange(r + 1, col + 1).setFormula(next);
+    }));
+    const titleCell = sheet.getRange(1, 1), title = titleCell.getValues()[0][0];
+    if (titleCell.getFormula().includes("'Start here'!$B$16")) literal_(titleCell, plan.name);
+    else if (typeof title === "string" && /^(?:\d{4}|\{year\})\s/.test(title))
+      literal_(titleCell, title.replace(/^(?:\d{4}|\{year\})\s+/, ""));
+  }
+  const monthSelector = dashboard.getRange(3, 2), selectedMonth = monthSelector.getValues()[0][0];
+  // Legacy B3 can point at A12; make its current date independent before A12 starts reading B3.
+  if (monthSelector.getFormula() || !selectedMonth)
+    monthSelector.setValue(selectedMonth instanceof Date || typeof selectedMonth === "number" ? selectedMonth :
+      dateSerial_(currentWorkbookYear_(book) + "-01-01")).setNumberFormat(c.dateFormat);
+  dashboard.getRange(3, 2).setDataValidation(dateRule);
+  dashboard.getRange(12, 1, 12, 1).setFormulas(Array.from({ length: 12 }, (_, month) => ["=DATE(YEAR($B$3)," + (month + 1) + ",1)"]));
+  installMonthReviewFormulas_(book);
+  const guide = book.getSheetByName(FINANCE.workbookYear.sheet);
+  if (guide) {
+    literal_(guide.getRange(FINANCE.workbookYear.row, FINANCE.workbookYear.labelColumn), "Workbook format");
+    literal_(guide.getRange(FINANCE.workbookYear.row, FINANCE.workbookYear.yearColumn), "Multi-year");
+    if (guide.getRange(7, 1).getValues()[0][0] === "5 · Connect")
+      literal_(guide.getRange(7, 2), "Copy YOUR sheet URL into Welcome to Kashlo, then validate and connect. One workbook supports every year.");
+    if (guide.getRange(12, 1).getValues()[0][0] === "One year per workbook") {
+      literal_(guide.getRange(12, 1), "One workbook, every year");
+      literal_(guide.getRange(12, 2), "Keep recording in this workbook. Use the app year selector to view each year's totals and review status. Saved choices and schedules are shared.");
+    }
+    if (guide.getRange(17, 1).getValues()[0][0] === "New year")
+      literal_(guide.getRange(17, 2), "Keep the same workbook and private app. Automatic schedules continue into the new year unless paused or ended.");
+  }
+  SpreadsheetApp.flush();
+  state.complete = true;
+  delete state.legacyStatuses;
+  store.setProperty(key, JSON.stringify(state));
+}
+function monthReviewRows_(book) {
+  const sheet = book.getSheetByName(FINANCE.monthReviewSheet);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues();
+}
+function monthStatuses_(book, year) {
+  const statuses = Array(12).fill("Not started"), seen = new Set();
+  for (const row of monthReviewRows_(book)) {
+    const month = Number(row[1]);
+    if (Number(row[0]) === year && month >= 1 && month <= 12 && Number.isInteger(month) &&
+      !seen.has(month) && FINANCE.monthStatuses.includes(row[2])) {
+      statuses[month - 1] = row[2]; seen.add(month);
+    }
+  }
+  return statuses;
+}
+function installMonthReviewFormulas_(book) {
+  const sheet = requiredSheet_(book, FINANCE.dashboardSheet), last = book.getSheetByName(FINANCE.monthReviewSheet).getMaxRows();
+  const name = FINANCE.monthReviewSheet.replace(/'/g, "''"), ref = col => "'" + name + "'!$" + col + "$2:$" + col + "$" + last;
+  sheet.getRange(12, 6, 12, 1).setFormulas(Array.from({ length: 12 }, (_, i) =>
+    ['=IFNA(INDEX(FILTER(' + ref("C") + ',' + ref("A") + '=YEAR(A' + (12 + i) + '),' + ref("B") + '=MONTH(A' + (12 + i) + ')),1),"Not started")']));
+}
+function writeMonthStatus_(book, year, month, status) {
+  const sheet = book.getSheetByName(FINANCE.monthReviewSheet), values = monthReviewRows_(book);
+  const matches = values.flatMap((value, index) => Number(value[0]) === year && Number(value[1]) === month ? [index + 2] : []);
+  if (matches.length > 1) throw new Error("Duplicate month review records. Keep one record for this year and month in Month Review.");
+  const row = matches[0] || sheet.getLastRow() + 1;
+  if (row > sheet.getMaxRows()) { sheet.insertRowsAfter(sheet.getMaxRows(), 250); installMonthReviewFormulas_(book); }
+  sheet.getRange(row, 1, 1, 2).setValues([[year, month]]);
+  literal_(sheet.getRange(row, 3), status);
 }
 // Resolve a supported journal type and fail clearly if its worksheet is missing.
 function sheet_(book, type) {
@@ -999,23 +1057,31 @@ function missingLabelIssues_(values) {
 // Initial load and refresh also process due schedules and initialize missing metadata records.
 // Return transactions, review issues, dropdown options, mappings, month statuses, and the sheet URL.
 // Sheet column numbers are one-based; arrays returned by getValues are zero-based.
-function getData() {
+function getData(input = {}) {
   authorize_();
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Choose a valid year.");
+  if (input.year !== undefined) checkedYear_(input.year);
   const lock = LockService.getScriptLock();
   lock.waitLock(FINANCE.limits.writeLockTimeoutMs);
   try {
     workspaceConfigCache_ = null;
     const automaticErrors = workspaceConfig_().spreadsheetId ? processAutomaticEntries_(book_()) : [];
-    return { ...dataSnapshot_(), automaticErrors };
+    return { ...dataSnapshot_(input.year), automaticErrors };
   } finally {
     lock.releaseLock();
   }
 }
-function dataSnapshot_() {
+function dataSnapshot_(requestedYear) {
   if (!workspaceConfig_().spreadsheetId)
     return { setupRequired: true, profile: getWorkspaceSettings() };
   const book = book_(),
     zone = book.getSpreadsheetTimeZone(),
+    today = Utilities.formatDate(new Date(), zone, "yyyy-MM-dd"),
+    currentYear = Number(today.slice(0, 4)),
+    configuredYears = workspaceRecord_()?.reportingYears,
+    preferredYear = checkedYear_(requestedYear ?? currentYear),
+    selectedYear = configuredYears && !configuredYears.includes(preferredYear)
+      ? (configuredYears.includes(currentYear) ? currentYear : configuredYears[configuredYears.length - 1]) : preferredYear,
     transactions = [],
     dates = new Map(),
     columns = workspaceConfig_().layout.journal;
@@ -1039,6 +1105,11 @@ function dataSnapshot_() {
       // Ignore rows with no description in B, no amount in C, and no usable date in F.
       if (!r[columns.description - 1] && r[columns.amount - 1] === "" && !date)
         return;
+      if (date && Number(date.slice(0, 4)) !== selectedYear) {
+        transactions.push({ type, date, amount: typeof r[columns.amount - 1] === "number" ? r[columns.amount - 1] : null,
+          trip: type === "expense" ? String(r[columns.trip - 1] || "") : "" });
+        return; // Historical years need aggregate fields, not browser fingerprints or review payloads.
+      }
       // Review columns: Q = duplicate check, R and S = other sheet checks,
       // T = review decision, U = review note. An Okay decision suppresses only the Q issue.
       const decision = String(r[columns.decision - 1] || ""),
@@ -1124,17 +1195,34 @@ function dataSnapshot_() {
         category: r[lookupColumns.category - 1].trim(),
       }));
   });
-  // Monthly completeness is stored in the existing dashboard rather than inferred from totals.
-  const dashboard = requiredSheet_(book, workspaceConfig_().dashboardSheet);
-  // Expense groups come from Item & Category column H; dashboard F12:F23 holds January through December.
+  // Month review decisions are explicit, keyed by year and month in one shared table.
+  // Expense group status and totals span every year.
   const groups = options_(mapping, workspaceConfig_().layout.lookup.trips, lookupRows.get(mapping));
   const groupStatuses = groupStatuses_(book, groups, transactions);
+  const years = new Set([selectedYear, currentYear]), lifetimeGroups = {};
+  let groupedTotal = 0, ungroupedTotal = 0, previousDecemberExpense = 0;
+  for (const entry of transactions) {
+    if (entry.date) years.add(Number(entry.date.slice(0, 4)));
+    if (entry.type !== "expense") continue;
+    const amount = Number(entry.amount) || 0;
+    if (entry.date?.startsWith((selectedYear - 1) + "-12")) previousDecemberExpense += amount;
+    if (!entry.trip) { ungroupedTotal += amount; continue; }
+    groupedTotal += amount;
+    if (!Object.prototype.hasOwnProperty.call(lifetimeGroups, entry.trip))
+      Object.defineProperty(lifetimeGroups, entry.trip, { value: { count: 0, amount: 0 }, enumerable: true });
+    lifetimeGroups[entry.trip].count++;
+    lifetimeGroups[entry.trip].amount += amount;
+  }
+  const visibleTransactions = transactions.filter(entry => !entry.date || Number(entry.date.slice(0, 4)) === selectedYear);
+
   return {
     workspaceRevision: workspaceRecord_()?.revision || 0,
-    year: workspaceConfig_().year,
-    config: { ...clientConfig_(zone), paymentMethods },
+    year: selectedYear,
+    years: [...(configuredYears || years)].filter(year => Number.isInteger(year) && year >= 1900 && year <= 9999).sort((a, b) => b - a),
+    lifetimeGroups, previousDecemberExpense, groupLifetimeTotals: { grouped: groupedTotal, ungrouped: ungroupedTotal },
+    config: { ...clientConfig_(zone, selectedYear, today), paymentMethods },
     updatedAt: new Date().toISOString(),
-    transactions,
+    transactions: visibleTransactions,
     categories: {
       expense: options_(
         mapping,
@@ -1155,28 +1243,20 @@ function dataSnapshot_() {
     paymentOptions: paymentOptions_(book, paymentMethods, paymentRecords),
     trips: groups,
     groupStatuses,
-    monthStatus: dashboard
-      .getRange(
-        workspaceConfig_().layout.dashboard.firstMonthRow,
-        workspaceConfig_().layout.dashboard.statusColumn,
-        12,
-        1,
-      )
-      .getDisplayValues()
-      .flat(),
+    monthStatus: monthStatuses_(book, selectedYear),
     sheetUrl: book.getUrl(),
   };
 }
 
-// Validate a real calendar date in the configured year and convert it to a numeric sheet date.
+// Validate a real calendar date from 1900–9999 and convert it to a numeric sheet date.
 // The component round trip rejects impossible dates such as 31 February instead of accepting Date rollover.
 function dateSerial_(text) {
   if (
     typeof text !== "string" ||
     !/^\d{4}-\d{2}-\d{2}$/.test(text) ||
-    Number(text.slice(0, 4)) !== workspaceConfig_().year
+    Number(text.slice(0, 4)) < 1900 || Number(text.slice(0, 4)) > 9999
   )
-    throw new Error("Choose a date in " + workspaceConfig_().year + ".");
+    throw new Error("Choose a valid date from 1900 to 9999.");
   const [y, m, d] = text.split("-").map(Number),
     value = new Date(Date.UTC(y, m - 1, d));
   if (
@@ -1265,9 +1345,9 @@ function assertDescriptionJournal_(book, type, name) {
 }
 
 // Share the same validation for new entries and corrections. No cells are changed here.
-function transactionValues_(book, input, recordedDescription = null, recordedGroup = "") {
-  const description = String(input.description || "").trim(),
-    amount = Number(input.amount),
+function transactionValues_(book, input, recordedDescription = null, recordedGroup = "", requireSavedDescription = false) {
+  let description = String(input.description || "").trim();
+  const amount = Number(input.amount),
     date = dateSerial_(input.date),
     notes = String(input.notes || "");
   // Require a description and enforce the configured length and amount limits.
@@ -1315,6 +1395,9 @@ function transactionValues_(book, input, recordedDescription = null, recordedGro
   // Historical labels can survive a correction/move, but must not create a second mapping.
   if (otherJournal && normalized_(recordedDescription) !== normalized_(description))
     assertDescriptionJournal_(book, input.type, description);
+  if (requireSavedDescription && !match)
+    throw new Error("Choose a saved description. Add new descriptions in Manage → Descriptions first.");
+  if (match) description = String(match[lookupColumns.description - 1]).trim();
   // Removed master choices may be retained only on the same existing transaction.
   const category = String(input.category ||
     (match && match[lookupColumns.category - 1]) ||
@@ -1461,7 +1544,7 @@ function addTransaction(input) {
       return {
         book,
         sheet: sheet_(book, input.type),
-        values: transactionValues_(book, input),
+        values: transactionValues_(book, input, null, "", true),
       };
     },
   );
@@ -1570,31 +1653,18 @@ function setReview(input) {
   });
 }
 
-// Update a manually chosen completeness label on the dashboard.
-// The browser sends month 1 through 12; the configured dashboard layout maps each month to its row.
+// Store one explicit review decision per year and month; the dashboard reads this same table.
 function setMonthStatus(input) {
   if (!input || typeof input !== "object") throw new Error("Missing month.");
-  return withWorkspaceWrite_(input, () => {
-    const month = Number(input.month),
-      status = String(input.status || "");
-    // Accept only a valid calendar month and one of the four existing status labels.
-    if (
-      !Number.isInteger(month) ||
-      month < 1 ||
-      month > 12 ||
-      !workspaceConfig_().monthStatuses.includes(status)
-    )
-      throw new Error("Invalid month status.");
-    const sheet = requiredSheet_(book_(), workspaceConfig_().dashboardSheet);
-    // Write the status as text in column F of the matching dashboard row.
-    literal_(
-      sheet.getRange(
-        workspaceConfig_().layout.dashboard.firstMonthRow + month - 1,
-        workspaceConfig_().layout.dashboard.statusColumn,
-      ),
-      status,
-    );
+  return withWorkspaceWrite_(input, plan => {
+    writeMonthStatus_(plan.book, plan.year, plan.month, plan.status);
     return { ok: true };
+  }, () => {
+    const month = Number(input.month), status = String(input.status || "");
+    const year = checkedYear_(input.year ?? workspaceRecord_().year);
+    if (!Number.isInteger(month) || month < 1 || month > 12 || !workspaceConfig_().monthStatuses.includes(status))
+      throw new Error("Invalid month status.");
+    return { book: book_(), year, month, status };
   });
 }
 
@@ -2947,7 +3017,7 @@ function storeDescriptionDefaults_(book, type, description, defaults) {
 }
 
 
-// Monthly schedules and permanent occurrence receipts belong to this workbook.
+// Recurring schedules and permanent occurrence receipts belong to this workbook.
 // Receipts survive transaction deletion and ordinary retry-receipt cleanup.
 function automaticDate_(value, zone) {
   const date = typeof value === "string" ? value.trim() : dateString_(value, zone);
@@ -2957,25 +3027,35 @@ function automaticDate_(value, zone) {
 function automaticEntries_(book) {
   const sheet = book.getSheetByName(workspaceConfig_().automaticEntriesSheet);
   if (!sheet || sheet.getLastRow() < 2) return [];
-  return sheet.getRange(2, 1, sheet.getLastRow() - 1, 12).getValues().flatMap((row, index) => {
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.min(15, sheet.getMaxColumns())).getValues().flatMap((row, index) => {
     if (!row[0]) return [];
     return [{ id: String(row[0]), type: String(row[1]), description: String(row[2]), amount: Number(row[3]),
       category: String(row[4]), firstDate: automaticDate_(row[5], book.getSpreadsheetTimeZone()), paymentMethod: String(row[6] || ""),
       paymentDetail: String(row[7] || ""), trip: String(row[8] || ""), notes: String(row[9] || ""),
-      active: row[10] === "Yes", deleted: row[11] === "Yes", storageRow: index + 2 }];
+      active: row[10] === "Yes", deleted: row[11] === "Yes",
+      repeatEvery: row[12] === undefined || row[12] === "" ? 1 : Number(row[12]),
+      repeatUnit: String(row[13] || "months"),
+      endDate: row[14] !== undefined && row[14] !== "" && row[14] !== null ? (automaticDate_(row[14], book.getSpreadsheetTimeZone()) || "invalid") : "", storageRow: index + 2 }];
   });
 }
 function automaticStorage_(book, name, headers) {
   let sheet = book.getSheetByName(name);
   if (!sheet) {
     sheet = book.insertSheet(name);
+    if (sheet.getMaxColumns() < headers.length)
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), headers.length - sheet.getMaxColumns());
     headers.forEach((header, index) => literal_(sheet.getRange(1, index + 1), header));
   }
   return sheet;
 }
 function saveAutomaticEntry(input) {
   return withWorkspaceWrite_(input, plan => {
-    const sheet = automaticStorage_(plan.book, workspaceConfig_().automaticEntriesSheet, ["Schedule ID", "Journal", "Description", "Amount", "Category", "First due date", "Payment method", "Account / app", "Expense group", "Notes", "Active", "Removed"]);
+    const sheet = automaticStorage_(plan.book, workspaceConfig_().automaticEntriesSheet, ["Schedule ID", "Journal", "Description", "Amount", "Category", "First due date", "Payment method", "Account / app", "Expense group", "Notes", "Active", "Removed", "Repeat every", "Repeat unit", "End date"]);
+    if (sheet.getMaxColumns() < 15) sheet.insertColumnsAfter(sheet.getMaxColumns(), 15 - sheet.getMaxColumns());
+    const headers = sheet.getRange(1, 13, 1, 3).getValues()[0];
+    ["Repeat every", "Repeat unit", "End date"].forEach((header, index) => {
+      if (!headers[index]) literal_(sheet.getRange(1, 13 + index), header);
+    });
     const row = plan.existing?.storageRow || sheet.getLastRow() + 1;
     if (row > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), row - sheet.getMaxRows());
     // A partial schedule edit must never leave a mixed configuration active.
@@ -2984,11 +3064,14 @@ function saveAutomaticEntry(input) {
     const record = plan.record;
     const values = [record.id, record.type, record.description, record.amount, record.category, record.firstDate,
       record.paymentMethod || "", record.paymentDetail || "", record.trip || "", record.notes || "",
-      record.active ? "Yes" : "No", record.deleted ? "Yes" : "No"];
+      record.active ? "Yes" : "No", record.deleted ? "Yes" : "No", record.repeatEvery, record.repeatUnit, record.endDate || ""];
     values.forEach((value, index) => {
-      if (index === 3) sheet.getRange(row, index + 1).setValue(value);
+      if (index === 10) return;
+      if (index === 3 || index === 12) sheet.getRange(row, index + 1).setValue(value);
       else literal_(sheet.getRange(row, index + 1), value);
     });
+    SpreadsheetApp.flush();
+    literal_(sheet.getRange(row, 11), record.active ? "Yes" : "No");
     return { ok: true };
   }, () => {
     const book = book_(), existing = input.id && automaticEntries_(book).find(record => record.id === input.id && !record.deleted);
@@ -3002,7 +3085,10 @@ function saveAutomaticEntry(input) {
       throw new Error("Choose a journal.");
     const values = transactionValues_(book, { ...input, date: input.firstDate });
     if (!values.match) throw new Error("Choose an existing description.");
-    const record = { id: existing?.id || input.requestId, active: existing ? existing.active : true,
+    const recurrence = automaticRecurrence_(input.repeatEvery ?? existing?.repeatEvery, input.repeatUnit ?? existing?.repeatUnit);
+    const endDate = input.endDate === undefined ? existing?.endDate || "" : String(input.endDate).trim();
+    if (endDate) { dateSerial_(endDate); if (endDate < input.firstDate) throw new Error("End date must be on or after the first due date."); }
+    const record = { endDate, id: existing?.id || input.requestId, active: existing ? existing.active : true, ...recurrence,
       type: input.type, description: values.description, amount: values.amount,
       category: values.category, trip: values.trip || "", notes: values.notes,
       paymentMethod: values.paymentMethod, paymentDetail: values.paymentDetail,
@@ -3010,12 +3096,32 @@ function saveAutomaticEntry(input) {
     return { book, existing, record };
   });
 }
-function automaticDueDates_(firstDate, today, year) {
-  const day = Number(firstDate.slice(8, 10)), dates = [];
-  for (let month = Number(firstDate.slice(5, 7)); month <= 12; month++) {
-    const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
-    const date = year + "-" + String(month).padStart(2, "0") + "-" + String(Math.min(day, last)).padStart(2, "0");
-    if (date >= firstDate && date <= today) dates.push(date);
+// Legacy schedules without these two columns repeat monthly.
+function automaticRecurrence_(repeatEvery = 1, repeatUnit = "months") {
+  const interval = Number(repeatEvery);
+  if (!["weeks", "months"].includes(repeatUnit) || !Number.isInteger(interval) || interval < 1 || interval > 120)
+    throw new Error("Choose a repeat interval from 1 to 120 weeks or months.");
+  return { repeatEvery: interval, repeatUnit };
+}
+function automaticDueDates_(firstDate, today, repeatEvery = 1, repeatUnit = "months", endDate = "") {
+  const recurrence = automaticRecurrence_(repeatEvery, repeatUnit), dates = [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(firstDate)) return dates;
+  const year = Number(firstDate.slice(0, 4));
+  const month = Number(firstDate.slice(5, 7)) - 1, day = Number(firstDate.slice(8, 10));
+  const start = new Date(Date.UTC(year, month, day));
+  if (start.toISOString().slice(0, 10) !== firstDate) return dates;
+  for (let occurrence = 0; ; occurrence++) {
+    let due;
+    if (recurrence.repeatUnit === "weeks") {
+      due = new Date(start.getTime() + occurrence * recurrence.repeatEvery * 7 * 86400000);
+    } else {
+      const target = month + occurrence * recurrence.repeatEvery;
+      const last = new Date(Date.UTC(year, target + 1, 0)).getUTCDate();
+      due = new Date(Date.UTC(year, target, Math.min(day, last)));
+    }
+    const date = due.toISOString().slice(0, 10);
+    if (due.getUTCFullYear() > 9999 || date > today || (endDate && date > endDate)) break;
+    dates.push(date);
   }
   return dates;
 }
@@ -3028,19 +3134,33 @@ function processAutomaticEntries_(book) {
   const today = automaticToday_(book);
   const sheet = automaticStorage_(book, workspaceConfig_().automaticRunsSheet, ["Occurrence", "Status", "Scheduled date"]);
   const runs = new Map(sheet.getLastRow() < 2 ? [] :
-    sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues().map(row => [String(row[0]), String(row[1])]));
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues().map(row => {
+      let key = String(row[0]);
+      const date = automaticDate_(row[2], book.getSpreadsheetTimeZone());
+      // Resolve old month receipts to their exact scheduled date without rewriting history.
+      if (/:\d{4}-\d{2}$/.test(key) && date && key.endsWith(":" + date.slice(0, 7)))
+        key = key.slice(0, -7) + date;
+      return [key, String(row[1])];
+    }));
   const errors = [];
   let remaining = 24;
   for (const schedule of schedules) {
-    try { dateSerial_(schedule.firstDate); }
+    try {
+      dateSerial_(schedule.firstDate);
+      if (schedule.endDate) { dateSerial_(schedule.endDate); if (schedule.endDate < schedule.firstDate) throw new Error("Invalid end date"); }
+    }
     catch (error) {
-      errors.push(schedule.description + ": choose a valid first due date in Manage → Automatic entries.");
+      errors.push(schedule.description + ": choose a valid first due date and optional end date in Manage → Automatic entries.");
       continue;
     }
-    for (const date of automaticDueDates_(schedule.firstDate, today, workspaceConfig_().year)) {
-      const key = schedule.id + ":" + date.slice(0, 7);
-      if (runs.has(key)) {
-        if (runs.get(key) !== "Added") errors.push(schedule.description + " · " + date + ": result uncertain. Check the journal before adding manually.");
+    let dates;
+    try { dates = automaticDueDates_(schedule.firstDate, today, schedule.repeatEvery, schedule.repeatUnit, schedule.endDate); }
+    catch (error) { errors.push(schedule.description + ": " + error.message); continue; }
+    for (const date of dates) {
+      const key = schedule.id + ":" + date;
+      const receipt = runs.get(key) || runs.get(schedule.id + ":" + date.slice(0, 7));
+      if (receipt) {
+        if (receipt !== "Added") errors.push(schedule.description + " · " + date + ": result uncertain. Check the journal before adding manually.");
         continue;
       }
       if (remaining-- <= 0) {
