@@ -469,6 +469,8 @@
         letter-spacing: -1.7px;
         margin: 0 0 11px;
       }
+      .period-controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+      #reportYearTrigger { min-width: 90px; }
       .period {
         background: #1d2221;
         border: 1px solid #39413b;
@@ -1420,7 +1422,7 @@
         --modal-gutter: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
         width: 540px;
         max-width: calc(100% - 2 * var(--modal-gutter));
-        max-height: calc(var(--modal-viewport-height, 100dvh) - max(24px, env(safe-area-inset-top)) - max(24px, env(safe-area-inset-bottom)));
+        max-height: calc(min(var(--modal-viewport-height, 100dvh), 100dvh) - max(24px, env(safe-area-inset-top)) - max(24px, env(safe-area-inset-bottom)));
         inset-block-start: var(--modal-viewport-top, 0px);
         inset-block-end: var(--modal-viewport-bottom, 0px);
         margin: auto;
@@ -1822,7 +1824,9 @@
           padding: 9px 10px;
           font-size: 10px;
         }
+        .period-controls { flex-basis: 100%; justify-content: flex-start; }
         .intro {
+          flex-wrap: wrap;
           align-items: start;
           gap: 13px;
           margin-bottom: 23px;
@@ -2405,11 +2409,13 @@
           <div>
             <h1 id="pageTitle">Overview</h1>
           </div>
+          <div class="period-controls" id="periodControls">
+          <input type="hidden" id="reportYear"><button type="button" class="period" id="reportYearTrigger" data-searchable-choice aria-label="Select year" aria-haspopup="dialog"><span>Year</span><span aria-hidden="true"> ⌄</span></button>
           <select
             class="period"
             id="monthSelect"
             aria-label="Select month"
-          ></select>
+          ></select></div>
         </div>
         <!-- Announce a short result summary instead of reading the whole workspace. -->
         <section id="content" class="view"></section>
@@ -2479,6 +2485,7 @@
         group: "",
       });
       let state = {
+        year: null,
         view: "overview",
         dashboard: "groups",
         month: new Date().getMonth(),
@@ -2705,7 +2712,7 @@
       const sum = (a) => a.reduce((s, t) => s + (Number(t.amount) || 0), 0),
         rows = () => state.data?.transactions || [];
       const pendingStatus = (action, matches) => transactionSaves.filter(job => job.action === action && ["queued", "saving"].includes(job.status) && matches(job.payload)).at(-1)?.payload.status;
-      const monthStatus = month => pendingStatus("setMonthStatus", payload => payload.month === month + 1) || state.data?.monthStatus?.[month] || "Not reviewed";
+      const monthStatus = month => pendingStatus("setMonthStatus", payload => payload.month === month + 1 && (payload.year ?? settings()?.year) === settings()?.year) || state.data?.monthStatus?.[month] || "Not reviewed";
       const groupStatus = name => pendingStatus("setGroupStatus", payload => payload.name === name) || state.data?.groupStatuses?.find(record => record.name === name)?.status ||
         (rows().some(entry => entry.type === "expense" && entry.trip === name) ? "In progress" : "Not started");
       const availableGroups = (retained = "") => (state.data?.trips || [])
@@ -2945,7 +2952,7 @@
               .withFailureHandler((e) =>
                 reject(new Error(e.message || String(e))),
               );
-            if (name === "getData") runner.getData();
+            if (name === "getData") { if (args) runner.getData(args); else runner.getData(); }
             else if (name === "getSubmissionStatus") runner.getSubmissionStatus(args);
             else if (name === "getWorkspaceSettings")
               runner.getWorkspaceSettings();
@@ -3179,7 +3186,7 @@
         const showPaymentDetail = context.showPaymentDetail !== false;
         const detailKey = entry => (scope ? scope + "|" : "") + transactionDetailKey(entry);
         const field = (entry, name, label, value, extraClass = "") => transactionField(entry, name, label, value, extraClass, scope);
-        const selectionScope = JSON.stringify([state.view, state.month, state.type, state.search, state.transactionFilters]);
+        const selectionScope = JSON.stringify([state.view, settings()?.year, state.month, state.type, state.search, state.transactionFilters]);
         if (transactionSelectionScope !== selectionScope) {
           selectedTransactions.clear();
           transactionSelectionScope = selectionScope;
@@ -3537,7 +3544,7 @@
           trend +
           categories +
           "</div>" +
-          '<div class="card" style="margin-top:23px"><div class="cardhead"><h2>Year-to-date totals</h2><span class="pill">All recorded entries</span></div><div class="annual"><div>Income<strong>' +
+          '<div class="card" style="margin-top:23px"><div class="cardhead"><h2>Annual totals</h2><span class="pill">Selected year</span></div><div class="annual"><div>Income<strong>' +
           (loaded() ? money(totals.annual.income) : "—") +
           "</strong></div><div>Expenses<strong>" +
           (loaded() ? money(totals.annual.expense) : "—") +
@@ -4004,10 +4011,10 @@
         const expenses = monthly("expense"),
           total = sum(expenses);
         const previous =
-          state.month > 0 ? sum(monthly("expense", state.month - 1)) : null;
+          state.month > 0 ? sum(monthly("expense", state.month - 1)) : state.data?.previousDecemberExpense ?? null;
         const comparison =
           previous === null
-            ? "January has no previous month in this workbook."
+            ? "Previous December spending is unavailable. Select the previous year to review it."
             : previous === 0
               ? "No spending is recorded for the previous month."
               : (total > previous
@@ -4017,7 +4024,7 @@
                     : "Unchanged: ") +
                 Math.abs(((total - previous) / previous) * 100).toFixed(1) +
                 "% compared with " +
-                MONTHS[state.month - 1] +
+                (state.month > 0 ? MONTHS[state.month - 1] : "December " + (settings().year - 1)) +
                 ".";
         const repeated = new Map();
         expenses.forEach((entry) => {
@@ -4033,11 +4040,11 @@
           .filter((item) => item.count > 1)
           .sort((a, b) => b.count - a.count || b.amount - a.amount);
         const previousMetric =
-          state.month > 0
+          previous !== null
             ? metric(
                 "Previous month",
                 previous,
-                MONTHS[state.month - 1] + " · recorded expenses",
+                (state.month > 0 ? MONTHS[state.month - 1] : "December " + (settings().year - 1)) + " · recorded expenses",
                 "",
                 "←",
               )
@@ -4180,8 +4187,8 @@
             '</h2><span class="pill">' +
             selected.length +
             ' entries</span></div><strong style="font-size:36px;font-weight:600;letter-spacing:-1px">' +
-            money(sum(selected)) +
-            '</strong><p style="color:var(--muted)">Total recorded for this group · all months</p>' +
+            money(Object.prototype.hasOwnProperty.call(state.data?.lifetimeGroups || {}, state.trip) ? state.data.lifetimeGroups[state.trip].amount : sum(selected)) +
+            '</strong><p style="color:var(--muted)">Group total · all years. Details below use the selected year.</p>' +
             categoryBars(selected) +
             '</div><div class="card"><div class="cardhead"><h2>Group expenses</h2></div>' +
             paginatedTransactions(selected) +
@@ -4197,15 +4204,16 @@
               groups
                 .map((name) => {
                   const entries = byGroup.get(name) || [];
+                  const lifetime = Object.prototype.hasOwnProperty.call(state.data?.lifetimeGroups || {}, name) ? state.data.lifetimeGroups[name] : { count: entries.length, amount: sum(entries) };
                   return (
                     '<article class="card tripcard" tabindex="0" role="button" data-trip="' +
                     esc(name) +
                     '"><h2>' +
                     esc(name) +
                     "</h2><p>" +
-                    entries.length +
-                    (entries.length === 1 ? " expense" : " expenses") + "</p><strong>" +
-                    money(sum(entries)) +
+                    lifetime.count +
+                    (lifetime.count === 1 ? " expense · all years" : " expenses · all years") + "</p><strong>" +
+                    money(lifetime.amount) +
                     '</strong><p class="textlink">View expenses →</p></article>'
                   );
                 })
@@ -4218,10 +4226,10 @@
                   : "Connect your sheet to load and create expense groups.",
               )) +
           '<div class="card" style="margin-top:23px"><div class="annual"><div>Grouped expenses<strong>' +
-          (loaded() ? money(sum(grouped)) : "—") +
+          (loaded() ? money(state.data?.groupLifetimeTotals?.grouped ?? sum(grouped)) : "—") +
           "</strong></div><div>Expenses without a group<strong>" +
           (loaded()
-            ? money(sum(expenses.filter((entry) => !entry.trip)))
+            ? money(state.data?.groupLifetimeTotals?.ungrouped ?? sum(expenses.filter((entry) => !entry.trip)))
             : "—") +
           "</strong></div><div>Expense groups<strong>" +
           groups.length +
@@ -4471,7 +4479,7 @@
           '<div class="cardhead automatic-heading"><h2>Automatic entries</h2><button type="button" class="button" id="addAutomaticEntry" aria-haspopup="dialog">+ Add automatic entry</button></div><p id="automaticListError" class="formerror" role="alert"></p>' +
           (!entries.length ? '<p>No automatic entries yet.</p>' : '') + '<div class="automatic-entry-list">' + entries.map((entry, index) =>
             '<article class="card automatic-entry-card" aria-labelledby="automaticEntryTitle-' + index + '"><div><h3 id="automaticEntryTitle-' + index + '">' + esc(entry.description) + ' · ' + esc(money(entry.amount)) + '</h3><p>' +
-            esc(entry.type + " · " + entry.category + " · " + automaticRepeatLabel(entry) + " · from " + dateLabel(entry.firstDate)) + '</p><p>' + (entry.active ? 'Active' : 'Paused') +
+            esc(entry.type + " · " + entry.category + " · " + automaticRepeatLabel(entry) + " · from " + dateLabel(entry.firstDate) + (entry.endDate ? " · until " + dateLabel(entry.endDate) : "")) + '</p><p>' + (entry.active ? 'Active' : 'Paused') +
             '</p></div><footer class="reviewactions"><button type="button" class="button outline" data-auto-edit="' + index + '">Edit</button><button type="button" class="button outline" data-auto-action="' +
             (entry.active ? "pause" : "resume") + '" data-auto-index="' + index + '">' + (entry.active ? "Pause" : "Resume") +
             '</button><button type="button" class="button outline" data-auto-action="remove" data-auto-index="' + index + '">Remove schedule</button></footer></article>').join('') + '</div>';
@@ -4483,12 +4491,13 @@
           searchableChoice("automaticDescription", "Description") +
           '<div class="field"><label for="automaticAmount">Amount</label><input id="automaticAmount" type="number" inputmode="decimal" min="0.01" step="0.01" max="' + settings().limits.maximumAmount + '" required></div>' +
           searchableChoice("automaticCategory", "Category") +
-          '<div class="field"><label for="automaticFirstDate">First due date</label><input id="automaticFirstDate" type="date" aria-describedby="automaticDateHelp" min="' + settings().year + '-01-01" max="' + settings().year + '-12-31" required><small id="automaticDateHelp">The first due date anchors the repeat schedule.</small></div>' +
+          '<div class="field"><label for="automaticFirstDate">First due date</label><input id="automaticFirstDate" type="date" aria-describedby="automaticDateHelp" min="1900-01-01" max="9999-12-31" required><small id="automaticDateHelp">The first due date anchors the repeat schedule.</small></div>' +
           '<div class="field"><label for="automaticFrequency">Repeat</label><select id="automaticFrequency" aria-describedby="automaticRepeatHelp">' +
           automaticRepeatPresets.map(([value, label]) => '<option value="' + value + '"' + (value === 'months:1' ? ' selected' : '') + '>' + label + '</option>').join('') +
           '<option value="custom">Custom interval</option></select><small id="automaticRepeatHelp">Every four weeks is 28 days; monthly follows the calendar date.</small></div>' +
           '<div class="field" id="automaticIntervalField" hidden><label for="automaticRepeatEvery">Repeat every</label><input id="automaticRepeatEvery" type="number" inputmode="numeric" min="1" max="120" step="1" value="1" disabled></div>' +
           '<div class="field" id="automaticUnitField" hidden><label for="automaticRepeatUnit">Interval unit</label><select id="automaticRepeatUnit" disabled><option value="weeks">Weeks</option><option value="months">Months</option></select></div>' +
+          '<div class="field"><label for="automaticEndDate">End date (optional)</label><input id="automaticEndDate" type="date" min="1900-01-01" max="9999-12-31"><small>Leave blank to continue into future years.</small></div>' +
           '<div class="field" id="automaticGroupField"><label for="automaticGroup">Expense group (optional)</label><select id="automaticGroup"><option value="">No group</option>' + selectOptions(availableGroups(), "") + '</select></div>' +
           '<div class="field" id="automaticMethodField"><label for="automaticMethod">Payment method (optional)</label><select id="automaticMethod"><option value="">Not recorded</option>' + selectOptions(paymentMethods(), "") + '</select></div>' +
           '<div class="field" id="automaticDetailField"><label for="automaticDetail">Account / app (optional)</label><select id="automaticDetail"></select></div>' +
@@ -4519,7 +4528,7 @@
         if (state.saveBusy) return;
         showModalContent('<dialog class="modal" aria-labelledby="automaticTitle"><div class="modal-head"><h2 id="automaticTitle">' +
           (entry ? 'Edit automatic entry' : 'Add automatic entry') + '</h2><button type="button" class="close" aria-label="Close dialog">×</button></div>' +
-          '<div class="notice">Automatic entries are recorded when you open or refresh Kashlo. Choose a first due date and repeat interval. Past due dates are added too, within this workbook year. Monthly intervals use the last day of shorter months when needed. Each added transaction appears in Review.</div>' +
+          '<div class="notice">Automatic entries are recorded when you open or refresh Kashlo. Choose a first due date and repeat interval. Past due dates are added too. Schedules continue across years unless paused or given an end date. Monthly intervals use the last day of shorter months when needed. Each added transaction appears in Review.</div>' +
           automaticFormMarkup() + '</dialog>');
         const close = () => { if (!state.saveBusy) closeModal(); };
         $(".close").onclick = $("#automaticCancel").onclick = close;
@@ -4574,6 +4583,7 @@
           $("#automaticAmount").value = entry.amount;
           $("#automaticCategory").value = entry.category;
           $("#automaticFirstDate").value = entry.firstDate;
+          $("#automaticEndDate").value = entry.endDate || "";
           const repeatEvery = entry.repeatEvery ?? 1, repeatUnit = entry.repeatUnit || "months";
           const preset = repeatUnit + ":" + repeatEvery;
           $("#automaticFrequency").value = automaticRepeatPresets.some(([value]) => value === preset) ? preset : "custom";
@@ -4594,6 +4604,8 @@
           $("#automaticDescriptionTrigger").focus();
 
         } else $("#automaticType").focus();
+        $("#automaticFirstDate").onchange = () => { $("#automaticEndDate").min = $("#automaticFirstDate").value || "1900-01-01"; };
+        $("#automaticFirstDate").onchange();
         let automaticSubmitted = false;
         $("#automaticForm").onsubmit = event => {
           event.preventDefault();
@@ -4612,7 +4624,7 @@
           automaticSubmitted = true;
           return saveAutomaticRequest({ action: "save", id: $("#automaticId").value || undefined, type: $("#automaticType").value,
             description: $("#automaticDescription").value, amount: $("#automaticAmount").value,
-            category: $("#automaticCategory").value, firstDate: $("#automaticFirstDate").value,
+            category: $("#automaticCategory").value, firstDate: $("#automaticFirstDate").value, endDate: $("#automaticEndDate").value,
             repeatUnit, repeatEvery: Number(repeatEvery),
             trip: $("#automaticGroup").value, paymentMethod: $("#automaticMethod").value,
             paymentDetail: $("#automaticDetail").value, notes: $("#automaticNotes").value }, $("#automaticSave"), automaticRequests, true);
@@ -4892,13 +4904,6 @@
             'required list="profileTimeZones"',
             "Applies to the workbook and transaction date grouping.",
           ) +
-          field(
-            "profileYear",
-            "Year",
-            p.year,
-            'type="number" required min="1900" max="9999" step="1"',
-            "One calendar year per workbook. A fresh template is prepared for this year automatically. Use a new copy and deployment for another year.",
-          ) +
           '</div></section></div><datalist id="profileCurrencies">' +
           [
             "INR",
@@ -4973,7 +4978,6 @@
             currency: $("#profileCurrency").value,
             locale: $("#profileLocale").value,
             timeZone: $("#profileTimeZone").value,
-            year: $("#profileYear").value,
           };
           setSaveBusy(true);
           $("#saveProfile").disabled = true;
@@ -4983,6 +4987,7 @@
             state.profile = result.profile;
             state.setupRequired = false;
             state.data = null;
+            state.year = null;
             state.search = "";
             state.type = "all";
             state.trip = "";
@@ -5122,7 +5127,7 @@
         (entry.issues || []).some(issue => /duplicate/i.test(issue));
       function reviewIssueHelp(issue) {
         const text = String(issue).toLowerCase();
-        if (text.includes('automatic')) return 'This transaction was added from a monthly schedule. Check its details, then choose Okay, edit it, or delete it.';
+        if (text.includes('automatic')) return 'This transaction was added from an automatic schedule. Check its details, then choose Okay, edit it, or delete it.';
         if (text.includes('description')) return 'Enter a description for this transaction.';
         if (text.includes('category')) return 'Choose the correct category for this transaction.';
         if (text.includes('date')) return 'Check and correct the transaction date.';
@@ -5192,7 +5197,7 @@
               group.map(entry => rowMarkup(entry, true, group.length > 1)).join('') + '</section>';
           });
         }
-        if (sections.automatic.length) output += '<section aria-label="Automatic entries to review"><h3 class="review-section-title">Automatic entries</h3><p>These transactions have been added from your monthly schedules. Check each entry, then accept, edit, or delete it.</p>' +
+        if (sections.automatic.length) output += '<section aria-label="Automatic entries to review"><h3 class="review-section-title">Automatic entries</h3><p>These transactions have been added from your automatic schedules. Check each entry, then accept, edit, or delete it.</p>' +
           sections.automatic.map(entry => rowMarkup(entry)).join('') + '</section>';
         if (sections.corrections.length) output += '<section aria-label="Transactions needing correction"><h3 class="review-section-title">Needs correction <span class="pill red">' + sections.corrections.length + '</span></h3><p class="review-section-help">Fix the details below to clear these issues. Accepting a duplicate warning does not resolve missing or invalid information.</p>' +
           sections.corrections.map(entry => rowMarkup(entry)).join('') + '</section>';
@@ -5217,7 +5222,7 @@
               "</select></td></tr>",
           ).join("") +
           "</tbody></table></div></section>";
-        output += '<section class="card" aria-labelledby="groupReviewTitle"><div class="cardhead"><div><h2 id="groupReviewTitle">Expense group review</h2><p>Groups start automatically when their first transaction is added. Mark Completed once all payments are settled. Reopen a group here to add more transactions.</p></div></div>' +
+        output += '<section class="card" aria-labelledby="groupReviewTitle"><div class="cardhead"><div><h2 id="groupReviewTitle">Expense group review</h2><p>Groups start automatically when their first transaction is added. Mark Completed once all payments are settled. Reopen a group here to add more transactions. Group statuses are shared across years.</p></div></div>' +
           ((state.data?.trips || []).length ? '<div class="tablewrap"><table><thead><tr><th>Expense group</th><th>Status</th></tr></thead><tbody>' +
             state.data.trips.map((name, index) => '<tr><td style="white-space:normal;overflow-wrap:anywhere">' + esc(name) +
               '</td><td><select class="period group-status" data-group-index="' + index + '" aria-label="Status for expense group ' + esc(name) + '">' +
@@ -5715,9 +5720,9 @@
           select.value = monthStatus(month);
           select.onchange = () => {
             if (state.saveBusy) { select.value = monthStatus(month); return; }
-            const status = select.value;
-            return queueChange("setMonthStatus", { month: month + 1, status, requestId: id() }, "Month status: " + MONTHS[month],
-              { close: false, summary: status, onSuccess: () => { state.data.monthStatus[month] = status; } });
+            const status = select.value, year = settings().year;
+            return queueChange("setMonthStatus", { year: settings().year, month: month + 1, status, requestId: id() }, "Month status: " + MONTHS[month],
+              { close: false, summary: status, onSuccess: () => { if (settings()?.year === year) state.data.monthStatus[month] = status; } });
           };
         });
       }
@@ -5758,10 +5763,11 @@
         });
         state.loading = true;
         $("#refreshButton").disabled = true;
+        $("#reportYearTrigger").disabled = true;
         $("#refreshButton").setAttribute("aria-busy", "true");
         // Check the response shape before replacing state.data and revealing the live sheet link.
         try {
-          const data = await rpc("getData");
+          const data = await rpc("getData", state.year ? { year: state.year } : undefined);
           if (data?.setupRequired) {
             state.setupRequired = true;
             state.profile = data.profile;
@@ -5819,6 +5825,7 @@
             }
           } else selectedTransactions.clear();
           state.data = data;
+          state.year = data.config.year;
           state.setupRequired = false;
           if (previousYear !== data.config.year) {
             state.month = Number(data.config.defaultDate.slice(5, 7)) - 1;
@@ -5860,6 +5867,7 @@
           // Restore the refresh control regardless of whether the read succeeded.
           state.loading = false;
           $("#refreshButton").disabled = false;
+          $("#reportYearTrigger").disabled = !loaded();
           $("#refreshButton").setAttribute("aria-busy", "false");
           completeRefresh();
         }
@@ -6013,8 +6021,8 @@
         // Date bounds, field limits, and currency come from the same server configuration.
         if (isConnected) {
           const config = settings();
-          $("#entryDate").min = config.year + "-01-01";
-          $("#entryDate").max = config.year + "-12-31";
+          $("#entryDate").min = "1900-01-01";
+          $("#entryDate").max = "9999-12-31";
           $("#entryDate").value = "";
           $("#entryDescription").maxLength = config.limits.descriptionLength;
           $("#entryAmount").max = config.limits.maximumAmount;
@@ -6361,7 +6369,7 @@
           field('trip', select('bulkTrip', 'Expense group', '<option value="">Clear expense group</option>' + selectOptions(availableGroups(), '')), singleType !== 'expense', singleType !== 'expense' ? 'Select expenses only to update expense groups.' : '') +
           field('notes', select('bulkNotesMode', 'Action', '<option value="replace">Replace notes</option><option value="clear">Clear notes</option>') + '<label for="bulkNotes">Notes</label><textarea id="bulkNotes" maxlength="' + config.limits.noteLength + '"></textarea>') +
           field('amount', '<label for="bulkAmount">New amount for each transaction</label><input id="bulkAmount" type="number" inputmode="decimal" min="0.01" step="0.01" max="' + config.limits.maximumAmount + '"><small>Every selected transaction will have this same amount.</small>') +
-          field('date', '<label for="bulkDate">New date for each transaction</label><input id="bulkDate" type="date" min="' + config.year + '-01-01" max="' + config.year + '-12-31">') +
+          field('date', '<label for="bulkDate">New date for each transaction</label><input id="bulkDate" type="date" min="1900-01-01" max="9999-12-31">') +
           '</div><div id="bulkEditPreview" hidden></div><p id="bulkEditError" class="formerror" role="alert"></p><div class="modal-footer"><button type="button" class="button outline" id="cancelBulkEdit" autofocus>Cancel</button><button type="button" class="button outline" id="backBulkEdit" hidden>Back</button><button class="button" id="saveBulkEdit">Review changes</button></div></form></dialog>');
         const description = $("#bulkDescription");
         const normalizedDescription = text => String(text || '').trim().toLowerCase();
@@ -6441,7 +6449,7 @@
             }
             if (use('date')) {
               changes.date = $("#bulkDate").value;
-              if (!changes.date || changes.date < config.year + '-01-01' || changes.date > config.year + '-12-31') { $("#bulkEditError").textContent = 'Choose a date within ' + config.year + '.'; return; }
+              if (!changes.date || changes.date < '1900-01-01' || changes.date > '9999-12-31') { $("#bulkEditError").textContent = 'Choose a valid date from 1900 to 9999.'; return; }
               summary.push('Date: ' + dateLabel(changes.date) + ' for every selected transaction');
             }
             if (!Object.keys(changes).length) { $("#bulkEditError").textContent = 'Check at least one field to update.'; return; }
@@ -6586,6 +6594,8 @@
       // Rebuild year labels whenever configuration loads or the view changes.
       function renderSettings() {
         const config = settings();
+        $("#periodControls").hidden = ["profile", "payments"].includes(state.view);
+        $("#reportYearTrigger").disabled = !config || state.loading;
         $("#monthSelect").disabled = !config;
         $("#monthSelect").innerHTML = config
           ? MONTHS.map(
@@ -6606,8 +6616,26 @@
         $("#ownerName").textContent = config.ownerName;
         $("#ownerInitials").textContent = config.ownerInitials;
         $("#workspaceLabel").textContent =
-          config.workspaceLabel + " · " + config.year + " · Settings";
+          config.workspaceLabel + " · Settings";
+        $("#reportYear").value = String(config.year);
+        syncSearchableChoice("reportYear", "Year");
+        $("#reportYearTrigger").setAttribute("aria-label", "Select year, " + config.year);
+        $("#reportYearTrigger").disabled = state.loading;
+        $("#periodControls").hidden = ["profile", "payments"].includes(state.view);
       }
+      bindSearchableChoice("reportYear", "Year", () => {
+        const current = settings()?.currentYear || new Date().getFullYear();
+        return [...new Set([...(state.data?.years || []), settings()?.year, ...Array.from({ length: 8 }, (_, i) => current - 2 + i)])]
+          .filter(year => Number.isInteger(year) && year >= 1900 && year <= 9999).map(String);
+      });
+      $("#reportYear").onchange = async () => {
+        const year = Number($("#reportYear").value);
+        if (state.loading || year === settings()?.year) return;
+        const previous = state.year;
+        state.year = year;
+        const refreshed = await refresh();
+        if (!refreshed) { state.year = previous; $("#reportYear").value = String(settings()?.year || ""); syncSearchableChoice("reportYear", "Year"); }
+      };
       $("#monthSelect").onchange = (e) => {
         state.month = Number(e.target.value);
         render();

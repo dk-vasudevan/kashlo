@@ -44,7 +44,15 @@ async function openApp(page) {
         if (method === 'withFailureHandler') return handler => runner(success, handler);
         return args => {
           window.__calls.push({ method, args });
-          if (method === 'getData') return queueMicrotask(() => success(structuredClone(window.__snapshot)));
+          if (method === 'getData') return queueMicrotask(() => {
+            const data = structuredClone(window.__snapshot), selectedYear = args?.year || data.config.year;
+            data.years = [...new Set([data.config.year, selectedYear, ...data.transactions.filter(entry => entry.date).map(entry => Number(entry.date.slice(0, 4)))])];
+            data.config.year = selectedYear;
+            data.config.defaultDate = selectedYear + '-01-15';
+            data.transactions = data.transactions.filter(entry => !entry.date || Number(entry.date.slice(0, 4)) === selectedYear);
+            data.monthStatus = data.monthStatusByYear?.[selectedYear] || (selectedYear === window.__snapshot.config.year ? data.monthStatus : Array(12).fill('Not started'));
+            success(data);
+          });
           if (method === 'getSubmissionStatus') return queueMicrotask(() => window.__receiptState === 'offline'
             ? failure({ message: 'Sample connection unavailable' })
             : success(window.__receipts[args.requestId] || { status: window.__receiptState }));
@@ -53,7 +61,12 @@ async function openApp(page) {
               window.__snapshot.automaticEntries = [{ ...args, id: args.id || 'sample-created-schedule', active: true }];
             }
             if (method === 'saveTransactionFormOptions') { window.__snapshot.transactionFormOptions = structuredClone(args.options); try { sessionStorage.setItem('fictional-form-options', JSON.stringify(args.options)); } catch (_) {} result = { ok: true, options: args.options }; }
-            if (method === 'setMonthStatus') window.__snapshot.monthStatus[args.month - 1] = args.status;
+            if (method === 'setMonthStatus') {
+              window.__snapshot.monthStatusByYear ||= {};
+              const selectedYear = args.year || window.__snapshot.config.year;
+              window.__snapshot.monthStatusByYear[selectedYear] ||= selectedYear === window.__snapshot.config.year ? [...window.__snapshot.monthStatus] : Array(12).fill('Not started');
+              window.__snapshot.monthStatusByYear[selectedYear][args.month - 1] = args.status;
+            }
             if (method === 'setGroupStatus') {
               window.__snapshot.groupStatuses = window.__snapshot.groupStatuses.filter(record => record.name !== args.name);
               window.__snapshot.groupStatuses.push({ name: args.name, status: args.status });
@@ -1314,4 +1327,79 @@ test('desktop sidebar collapses to named icons, persists, and leaves the mobile 
   await expect(page.locator('#sheetLink .sheet-icon')).toBeHidden();
   await page.reload();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+});
+
+async function selectReportYear(page, selectedYear) {
+  await page.locator('#reportYearTrigger').click();
+  await page.locator('#choiceSearch').fill(String(selectedYear));
+  await page.getByRole('radio', { name: String(selectedYear), exact: true }).check();
+  await page.locator('#choiceApply').click();
+  await expect(page.locator('#reportYearTrigger')).toContainText(String(selectedYear));
+  await expect(page.locator('#reportYearTrigger')).toBeEnabled();
+}
+
+test('year picker scopes journals and totals while lifetime group amounts remain shared', async ({ page }) => {
+  await page.evaluate(() => {
+    const next = state.data.config.year + 1;
+    __snapshot.transactions.push({ ...__snapshot.transactions[0], row: 99, fingerprint: 'sample-next-year',
+      date: next + '-01-04', description: 'Sample future expense', amount: 75, trip: 'Sample project' });
+    __snapshot.lifetimeGroups = { 'Sample project': { count: 2, amount: 125 } };
+  });
+  await navigate(page, 'transactions');
+  await page.locator('#reportYearTrigger').click();
+  await page.locator('#choiceCancel').click();
+  await expect(page.locator('#reportYearTrigger')).toBeFocused();
+  await selectReportYear(page, year + 1);
+  await expect(page.locator('#content')).toContainText('Sample future expense');
+  await expect(page.locator('#content')).not.toContainText('Sample purchase 1');
+  expect(await page.evaluate(() => state.data.config.year)).toBe(year + 1);
+  await navigate(page, 'dashboards');
+  await expect(page.locator('#content')).toContainText('$125.00');
+  await expect(page.locator('#content')).toContainText('all years');
+  await selectReportYear(page, year);
+  await navigate(page, 'transactions');
+  await expect(page.locator('#content')).not.toContainText('Sample future expense');
+  const bounds = await page.locator('#periodControls').boundingBox();
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(page.viewportSize().width);
+  await page.screenshot({ path: test.info().outputPath('multi-year.png'), style: '#activityContainer { visibility: hidden; }' });
+});
+
+test('queued month review remains assigned to its original year when the report year changes', async ({ page }) => {
+  await navigate(page, 'review');
+  await page.evaluate(() => { __saveMode = 'pending'; });
+  await page.locator('.month-status').first().selectOption('Complete');
+  await expect(page.locator('.month-status').first()).toHaveValue('Complete');
+  await selectReportYear(page, year + 1);
+  await expect(page.locator('.month-status').first()).toHaveValue('Not started');
+  await page.evaluate(() => { __saveMode = 'success'; __pendingSave.success({ ok: true }); });
+  await expect(page.locator('.month-status').first()).toHaveValue('Not started');
+  await selectReportYear(page, year);
+  await expect(page.locator('.month-status').first()).toHaveValue('Complete');
+  const call = await page.evaluate(() => __calls.find(call => call.method === 'setMonthStatus'));
+  expect(call.args.year).toBe(year);
+});
+
+test('transaction dates and automatic end dates can cross the selected report year', async ({ page }) => {
+  await fillEntry(page, 'Sample future payment', 25);
+  await page.locator('#entryDate').fill((year + 1) + '-01-04');
+  await expect(page.locator('#entryDate')).toHaveAttribute('max', '9999-12-31');
+  await page.locator('#saveEntry').click();
+  const entry = await page.evaluate(() => __calls.find(call => call.method === 'addTransaction'));
+  expect(entry.args.date).toBe((year + 1) + '-01-04');
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="automatic"]').click();
+  await page.locator('#addAutomaticEntry').click();
+  await page.locator('#automaticDescriptionTrigger').click();
+  await page.getByRole('radio', { name: 'Sample meal', exact: true }).check();
+  await page.locator('#choiceApply').click();
+  await page.locator('#automaticAmount').fill('19');
+  await page.locator('#automaticFirstDate').fill(year + '-12-31');
+  await page.locator('#automaticEndDate').fill(year + '-12-01');
+  await page.locator('#automaticSave').click();
+  expect(await page.evaluate(() => __calls.some(call => call.method === 'saveAutomaticEntry'))).toBe(false);
+  await page.locator('#automaticEndDate').fill((year + 1) + '-02-28');
+  await page.locator('#automaticSave').click();
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
+  const schedule = await page.evaluate(() => __calls.find(call => call.method === 'saveAutomaticEntry'));
+  expect(schedule.args).toMatchObject({ firstDate: year + '-12-31', endDate: (year + 1) + '-02-28' });
 });

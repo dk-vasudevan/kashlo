@@ -51,11 +51,10 @@ Keep **Only myself** selected. Your friend should create their own private app r
 | **Currency code**  | Your currency code, such as `INR`, `USD`, or `EUR`.                                                     |
 | **Locale**         | How dates and numbers are displayed. For example, `en-IN` for Indian English or `en-US` for US English. |
 | **Time zone**      | The time zone for your records, such as `Asia/Kolkata`.                                                 |
-| **Year**           | The calendar year you want to track. The current year is suggested.                                     |
 
 Your Google account is detected automatically. You cannot change it in the profile.
 
-Choose **Validate & connect workbook**. Kashlo prepares the template’s tab names and dashboard dates for your chosen year. When the empty dashboard appears, your connection is ready.
+Choose **Validate & connect workbook**. Kashlo prepares shared journal tabs that work across years. The app opens the current year, based on your workbook time zone. When the empty dashboard appears, your connection is ready.
 
 **Keep these two URLs separate:**
 
@@ -103,7 +102,7 @@ For **Custom dates**:
 
 Closing the calendar with **×** cancels an unconfirmed choice. **Reset**, followed by the calendar checkmark, clears that date. If you move From past the existing To, choose To again.
 
-**Clear filters** returns to the selected month with all journal types. Lists show 25 records per page; search covers all matching records, including other pages. These extra filters are only on Transactions; Investments keeps its monthly view.
+**Clear filters** returns to the selected month with all journal types. Search and filters use the selected year. Lists show 25 records per page; search covers all matching records, including other pages. These extra filters are only on Transactions.
 
 ### Edit or delete an entry
 
@@ -173,7 +172,7 @@ Other problems, such as a missing category, still need correction even after Oka
 
 ### Mark a month complete
 
-Open **Review**, scroll below the flagged entries to **Monthly completeness**, and choose the status beside each month. Mark a month **Complete** after checking that all its transactions have been entered.
+Select the year, open **Review**, scroll below the flagged entries to **Monthly completeness**, and choose the status beside each month. Mark a month **Complete** after checking that all its transactions have been entered.
 
 ### Use Kashlo on your phone and refresh data
 
@@ -187,7 +186,7 @@ Tap **Refresh**, or scroll to the top and pull down until **Release to refresh**
 
 On a computer, click your avatar/name at the bottom of the sidebar. On a phone, use the profile icon beside the logo. Open **Profile & settings** to update your name, workspace label, and preferences.
 
-Currency changes how amounts look in the app; it does not convert money or change sheet number formats. Time zone changes apply to the workbook. The year stays fixed after connection. Refresh other open app tabs after changing settings.
+Currency changes how amounts look in the app; it does not convert money or change sheet number formats. Time zone changes apply to the workbook. Use the year selector on report pages to switch years; your profile and saved choices are shared across years. Refresh other open app tabs after changing settings.
 
 ## Update your app
 
@@ -198,7 +197,7 @@ Your copied app is a snapshot. It does not automatically receive later updates. 
 3. Choose **Deploy → Manage deployments**.
 4. Select your existing web app and click the **pencil** to edit it.
 5. Under **Version**, choose **New version**. Add a description and click **Deploy**.
-6. Reload your bookmarked app URL. Keep the same workbook and year to retain your records.
+6. Reload your bookmarked app URL. Keep the same workbook to retain your records and saved choices.
 
 You do not need to copy a new workbook for an ordinary app update. If the welcome screen appears after an older-version upgrade, connect your existing Kashlo sheet. Profile preference changes do not require deployment.
 
@@ -221,7 +220,9 @@ After replacing the files, continue with **Deploy → Manage deployments → pen
 
 ## Start another year
 
-Repeat the setup with a **fresh copy of the empty shared template**, a new private app deployment, and the new year. The app code comes with the new copy, so no code copying is needed. Keep the earlier workbook and app for historical records. Transactions, custom descriptions, payment accounts/apps, expense groups, and review statuses are not copied forward automatically.
+Keep using the **same workbook and app**. New transactions can have dates in the new year, and automatic schedules continue unless paused or ended. The app opens the current year; click the year beside the heading to choose another year. Descriptions, saved amounts, payment accounts/apps, and expense groups remain available. Each year has separate monthly review statuses, starting as **Not started**. Group totals cover all years; choose a year to view its group transactions.
+
+When upgrading an older version, the first refresh creates a private backup named **Kashlo backup before multi-year upgrade** if the workbook contains transactions. It renames the existing journal/report tabs without copying their rows, imports the old monthly review decisions into one shared **Month Review** sheet, and updates generated date/formula settings. The upgrade is recorded once and resumes safely after an interruption. In the native Google Sheet, change **Dashboard → Selected month** to view another month/year; edit monthly statuses in **Month Review**. If multiple old yearly journals exist, the app stops rather than merging them automatically.
 
 ## If something goes wrong
 
@@ -246,7 +247,7 @@ For developers and custom workbook layouts, see [DEVELOPMENT.md](DEVELOPMENT.md)
 
 Open **Manage → Automatic entries**, click **Add automatic entry**, and choose a journal and description. Enter the amount, category, first due date, and **Repeat** frequency. Payment details, expense group, and notes are optional. Choose **Save automatic entry**.
 
-Choose **Weekly**, **Every two weeks**, **Every four weeks**, **Monthly**, **Every two months**, **Quarterly**, or **Yearly**. For another interval, choose **Custom interval**, enter a whole number from 1 to 120, and choose **Weeks** or **Months**. Four weeks means exactly 28 days, so it can fall on different calendar dates. Month-based schedules keep the original day: a monthly schedule starting on the 31st uses the last day of shorter months and returns to the 31st afterward. Choosing a past first due date adds missed due dates through today, within your workbook year. Existing schedules remain monthly unless you edit their frequency. For another year, use your new yearly workbook and recreate the schedules there. Kashlo checks schedules when opened or refreshed. It records transactions in your workbook and asks you to review them.
+Choose **Weekly**, **Every two weeks**, **Every four weeks**, **Monthly**, **Every two months**, **Quarterly**, or **Yearly**. For another interval, choose **Custom interval**, enter a whole number from 1 to 120, and choose **Weeks** or **Months**. Four weeks means exactly 28 days, so it can fall on different calendar dates. Month-based schedules keep the original day: a monthly schedule starting on the 31st uses the last day of shorter months and returns to the 31st afterward. Choosing a past first due date adds missed due dates through today, including across year boundaries. Existing schedules remain monthly unless you edit their frequency. Schedules keep running in the same workbook across years. Leave **End date** blank to continue, or choose a final date (inclusive). A yearly schedule starting on 29 February uses 28 February in non-leap years and returns to 29 February in leap years. Kashlo checks schedules when opened or refreshed. It records transactions in your workbook and asks you to review them.
 
 Open **Review → Automatic entries** to accept with **Okay**, edit with **Correct transaction**, or delete a recorded transaction after confirmation. Deleting an entry keeps it from being added again for the same scheduled date. Pause or remove a schedule in Manage to stop future entries. Removing a schedule keeps entries already recorded. Editing a schedule keeps recorded transactions. Due dates without a previous occurrence receipt follow the updated schedule; choosing a past first due date can add missed entries.
 

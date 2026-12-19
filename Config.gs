@@ -2,12 +2,12 @@
  * Shared workbook schema and product defaults. Personal settings are collected in the app
  * and stored in Script Properties, separately from source code.
  * Keep the internal journal keys expense/income/investment: they define app behavior.
- * Sheet names may contain {year}; setup replaces it with the user's selected year.
+ * Legacy {year} names are resolved and migrated once to shared, year-free tabs.
  * Changes take effect after uploading the project and updating its deployment.
  */
 const FINANCE = Object.freeze({
   sheets: {
-    // Preserve the two spaces in this workbook's expense journal name.
+    // Match legacy prepared names, including the expense journal's two spaces.
     expense: "{year}  Expense Journal",
     income: "{year} Income Journal",
     investment: "{year} Investment Journal",
@@ -28,6 +28,7 @@ const FINANCE = Object.freeze({
   dashboardSheet: "{year} Dashboard",
   reviewSheet: "{year} Review",
   groupStatusesSheet: "Expense Group Status",
+  monthReviewSheet: "Month Review",
   groupStatuses: ["Not started", "In progress", "Completed"],
   groupSummarySheet: "{year} Group Summary",
   // Only these generated cells participate in capacity-bound formula maintenance.
@@ -35,7 +36,7 @@ const FINANCE = Object.freeze({
     dashboard: ["B12:D23", "H12:I12"],
     review: ["A5"],
   },
-  // The blank template keeps literal {year} tab names until first-time setup.
+  // Legacy template marker; the upgrade changes its value to Multi-year.
   workbookYear: { sheet: "Start here", row: 16, labelColumn: 1, yearColumn: 2 },
 
   // Shared branding. Personal display preferences are collected in Profile & settings.
