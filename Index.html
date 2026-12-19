@@ -4930,6 +4930,13 @@
             'required list="profileTimeZones"',
             "Applies to the workbook and transaction date grouping.",
           ) +
+          field(
+            "profileReportingYears",
+            "Reporting years",
+            (p.reportingYears || state.data?.years || [new Date().getFullYear()]).join(", "),
+            'required maxlength="700" autocomplete="off" spellcheck="false" pattern="[0-9]{4}(, *[0-9]{4})*"',
+            "Separate years with commas. Only these years appear in reports. Add another year here when needed. Removing a year keeps its transactions.",
+          ) +
           '</div></section></div><datalist id="profileCurrencies">' +
           [
             "INR",
@@ -5004,6 +5011,7 @@
             currency: $("#profileCurrency").value,
             locale: $("#profileLocale").value,
             timeZone: $("#profileTimeZone").value,
+            reportingYears: $("#profileReportingYears").value.split(",").map(value => Number(value.trim())),
           };
           setSaveBusy(true);
           $("#saveProfile").disabled = true;
@@ -6650,9 +6658,7 @@
         $("#periodControls").hidden = ["profile", "payments"].includes(state.view);
       }
       bindSearchableChoice("reportYear", "Year", () => {
-        const current = settings()?.currentYear || new Date().getFullYear();
-        return [...new Set([...(state.data?.years || []), settings()?.year, ...Array.from({ length: 8 }, (_, i) => current - 2 + i)])]
-          .filter(year => Number.isInteger(year) && year >= 1900 && year <= 9999).map(String);
+        return (state.data?.years || [settings()?.year]).filter(Number.isInteger).map(String);
       });
       $("#reportYear").onchange = async () => {
         const year = Number($("#reportYear").value);

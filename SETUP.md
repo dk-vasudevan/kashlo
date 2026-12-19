@@ -51,10 +51,11 @@ Keep **Only myself** selected. Your friend should create their own private app r
 | **Currency code**  | Your currency code, such as `INR`, `USD`, or `EUR`.                                                     |
 | **Locale**         | How dates and numbers are displayed. For example, `en-IN` for Indian English or `en-US` for US English. |
 | **Time zone**      | The time zone for your records, such as `Asia/Kolkata`.                                                 |
+| **Reporting years** | Years to show in reports, separated by commas. Add another year here when needed. |
 
 Your Google account is detected automatically. You cannot change it in the profile.
 
-Choose **Validate & connect workbook**. Kashlo prepares shared journal tabs that work across years. The app opens the current year, based on your workbook time zone. When the empty dashboard appears, your connection is ready.
+Choose **Validate & connect workbook**. Kashlo prepares shared journal tabs that work across years. The app opens the current year, based on your workbook time zone, when it is in Reporting years; otherwise it opens your latest listed year. When the empty dashboard appears, your connection is ready.
 
 **Keep these two URLs separate:**
 
@@ -186,7 +187,7 @@ Tap **Refresh**, or scroll to the top and pull down until **Release to refresh**
 
 On a computer, click your avatar/name at the bottom of the sidebar. On a phone, use the profile icon beside the logo. Open **Profile & settings** to update your name, workspace label, and preferences.
 
-Currency changes how amounts look in the app; it does not convert money or change sheet number formats. Time zone changes apply to the workbook. Use the year selector on report pages to switch years; your profile and saved choices are shared across years. Refresh other open app tabs after changing settings.
+Currency changes how amounts look in the app; it does not convert money or change sheet number formats. Time zone changes apply to the workbook. Set **Reporting years** here using a comma-separated list. Only those years appear in report year selectors. Removing a year hides it without deleting its transactions. Your profile and saved choices are shared across years. Refresh other open app tabs after changing settings.
 
 ## Update your app
 
@@ -220,7 +221,7 @@ After replacing the files, continue with **Deploy → Manage deployments → pen
 
 ## Start another year
 
-Keep using the **same workbook and app**. New transactions can have dates in the new year, and automatic schedules continue unless paused or ended. The app opens the current year; click the year beside the heading to choose another year. Descriptions, saved amounts, payment accounts/apps, and expense groups remain available. Each year has separate monthly review statuses, starting as **Not started**. Group totals cover all years; choose a year to view its group transactions.
+Keep using the **same workbook and app**. New transactions can have dates in the new year, and automatic schedules continue unless paused or ended. Add the new year in **Profile & settings → Reporting years**. The app opens the current year when listed, or your latest listed year otherwise. Click the year beside the heading to switch between your saved years. Descriptions, saved amounts, payment accounts/apps, and expense groups remain available. Each year has separate monthly review statuses, starting as **Not started**. Group totals cover all years; choose a year to view its group transactions.
 
 When upgrading an older version, the first refresh creates a private backup named **Kashlo backup before multi-year upgrade** if the workbook contains transactions. It renames the existing journal/report tabs without copying their rows, imports the old monthly review decisions into one shared **Month Review** sheet, and updates generated date/formula settings. The upgrade is recorded once and resumes safely after an interruption. In the native Google Sheet, change **Dashboard → Selected month** to view another month/year; edit monthly statuses in **Month Review**. If multiple old yearly journals exist, the app stops rather than merging them automatically.
 

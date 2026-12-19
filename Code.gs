@@ -49,6 +49,7 @@ function getWorkspaceSettings() {
     locale: saved?.locale || "",
     timeZone: saved?.timeZone || "",
     year: saved?.year || new Date().getFullYear(),
+    reportingYears: saved?.reportingYears || null,
   };
 }
 // Owner-installation preferences only; transaction records and workbook schema stay unchanged.
@@ -158,6 +159,7 @@ function saveWorkspaceSettings(input) {
       locale = String(input.locale || "").trim(),
       timeZone = String(input.timeZone || "").trim(),
       year = Number(input.year ?? previous?.year ?? new Date().getUTCFullYear()),
+      reportingYears = input.reportingYears === undefined ? previous?.reportingYears : checkedReportingYears_(input.reportingYears),
       spreadsheetId = workbookId_(input.workbook);
     if (
       !ownerName ||
@@ -216,6 +218,7 @@ function saveWorkspaceSettings(input) {
       locale: Intl.getCanonicalLocales(locale)[0],
       timeZone,
       year,
+      reportingYears,
       transactionFormOptions: previous?.transactionFormOptions,
       revision: (previous?.revision || 0) + 1,
     };
@@ -302,6 +305,11 @@ function checkedYear_(value) {
   const year = Number(value);
   if (!Number.isInteger(year) || year < 1900 || year > 9999) throw new Error("Choose a year from 1900 to 9999.");
   return year;
+}
+function checkedReportingYears_(values) {
+  if (!Array.isArray(values) || !values.length || values.length > 100)
+    throw new Error("Enter 1 to 100 reporting years, separated by commas.");
+  return [...new Set(values.map(checkedYear_))].sort((a, b) => a - b);
 }
 function currentWorkbookYear_(book) {
   return Number(Utilities.formatDate(new Date(), book.getSpreadsheetTimeZone(), "yyyy-MM-dd").slice(0, 4));
@@ -1066,7 +1074,10 @@ function dataSnapshot_(requestedYear) {
     zone = book.getSpreadsheetTimeZone(),
     today = Utilities.formatDate(new Date(), zone, "yyyy-MM-dd"),
     currentYear = Number(today.slice(0, 4)),
-    selectedYear = checkedYear_(requestedYear ?? currentYear),
+    configuredYears = workspaceRecord_()?.reportingYears,
+    preferredYear = checkedYear_(requestedYear ?? currentYear),
+    selectedYear = configuredYears && !configuredYears.includes(preferredYear)
+      ? (configuredYears.includes(currentYear) ? currentYear : configuredYears[configuredYears.length - 1]) : preferredYear,
     transactions = [],
     dates = new Map(),
     columns = workspaceConfig_().layout.journal;
@@ -1203,7 +1214,7 @@ function dataSnapshot_(requestedYear) {
   return {
     workspaceRevision: workspaceRecord_()?.revision || 0,
     year: selectedYear,
-    years: [...years].filter(year => Number.isInteger(year) && year >= 1900 && year <= 9999).sort((a, b) => b - a),
+    years: [...(configuredYears || years)].filter(year => Number.isInteger(year) && year >= 1900 && year <= 9999).sort((a, b) => b - a),
     lifetimeGroups, previousDecemberExpense, groupLifetimeTotals: { grouped: groupedTotal, ungrouped: ungroupedTotal },
     config: { ...clientConfig_(zone, selectedYear, today), paymentMethods },
     updatedAt: new Date().toISOString(),

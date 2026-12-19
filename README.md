@@ -49,7 +49,7 @@ On a phone, open the menu beside the logo to change pages. Tap **Details** on a 
 
 ## Before you start
 
-- **One workbook and private app across years.** Use the year selector to view history. Descriptions, defaults, payment choices, groups, and automatic schedules stay available.
+- **One workbook and private app across years.** Set **Reporting years** in **Profile & settings**, then use the year selector to view those years. Descriptions, defaults, payment choices, groups, and automatic schedules stay available.
 - **Your data stays in your own workbook.** Keep the workbook private and the app set to **Only myself**.
 - **Updates are manual.** Existing copies do not update when GitHub changes. Follow [Update your app](SETUP.md#update-your-app).
 - **Journals grow automatically** when you add transactions through Kashlo. The prepared template is required; an empty Google Sheet alone will not work.

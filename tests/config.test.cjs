@@ -7724,3 +7724,34 @@ test("initial reports use the workbook-time-zone current year instead of the leg
   assert.equal(f.rawContext.getData({ year: 2020 }).transactions.length, 1);
   assert.ok(data.years.includes(2020));
 });
+
+
+test("profile reporting years control the picker without deleting hidden history", () => {
+  const f = fixture(), api = f.rawContext;
+  prepareProfileWorkbook(f);
+  api.getData({ year: 2026 }); // Initialize existing metadata before comparing journal contents.
+  const original = JSON.stringify(f.expense.cells);
+  api.saveWorkspaceSettings(profileInput(f, { reportingYears: [2028, 2027, 2028] }));
+  assert.deepEqual(Array.from(api.getWorkspaceSettings().reportingYears), [2027, 2028]);
+  const data = api.getData();
+  assert.deepEqual(Array.from(data.years), [2028, 2027]);
+  assert.ok([2027, 2028].includes(data.config.year));
+  assert.equal(api.getData({ year: 2026 }).config.year, data.config.year);
+  assert.equal(JSON.stringify(f.expense.cells), original);
+  api.saveWorkspaceSettings(profileInput(f, { revision: 2, reportingYears: [2026] }));
+  assert.equal(api.getData().transactions.length, 1);
+  assert.deepEqual(Array.from(api.getData().years), [2026]);
+  api.saveWorkspaceSettings(profileInput(f, { revision: 3 }));
+  assert.deepEqual(Array.from(api.getWorkspaceSettings().reportingYears), [2026]);
+});
+
+test("invalid reporting years leave profile settings and workbook data unchanged", () => {
+  for (const reportingYears of [[], [0], [1899], [10000], [2026.5], [null], ["bad"], "2026, 2027", Array(101).fill(2026)]) {
+    const f = fixture(), api = f.rawContext;
+    prepareProfileWorkbook(f);
+    const before = f.properties["kashlo:workspace:v1"], cells = JSON.stringify(f.expense.cells);
+    assert.throws(() => api.saveWorkspaceSettings(profileInput(f, { reportingYears })), /reporting years|Choose a year/);
+    assert.equal(f.properties["kashlo:workspace:v1"], before);
+    assert.equal(JSON.stringify(f.expense.cells), cells);
+  }
+});

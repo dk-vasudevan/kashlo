@@ -44,9 +44,15 @@ async function openApp(page) {
         if (method === 'withFailureHandler') return handler => runner(success, handler);
         return args => {
           window.__calls.push({ method, args });
+          if (method === 'getWorkspaceSettings') return queueMicrotask(() => success(structuredClone(window.__snapshot.profile || {
+            setupRequired: false, revision: 1, ownerName: 'Sample User', ownerEmail: 'sample@example.test',
+            workspaceLabel: 'Sample workspace', workbook: 'sample-workbook-for-tests', currency: 'USD', locale: 'en-US', timeZone: 'UTC',
+          })));
           if (method === 'getData') return queueMicrotask(() => {
-            const data = structuredClone(window.__snapshot), selectedYear = args?.year || data.config.year;
-            data.years = [...new Set([data.config.year, selectedYear, ...data.transactions.filter(entry => entry.date).map(entry => Number(entry.date.slice(0, 4)))])];
+            const data = structuredClone(window.__snapshot), configured = data.profile?.reportingYears;
+            const preferred = args?.year || data.config.year;
+            const selectedYear = configured && !configured.includes(preferred) ? configured[configured.length - 1] : preferred;
+            data.years = configured || [...new Set([data.config.year, selectedYear, ...data.transactions.filter(entry => entry.date).map(entry => Number(entry.date.slice(0, 4)))])];
             data.config.year = selectedYear;
             data.config.defaultDate = selectedYear + '-01-15';
             data.transactions = data.transactions.filter(entry => !entry.date || Number(entry.date.slice(0, 4)) === selectedYear);
@@ -57,6 +63,10 @@ async function openApp(page) {
             ? failure({ message: 'Sample connection unavailable' })
             : success(window.__receipts[args.requestId] || { status: window.__receiptState }));
           const confirmed = result => {
+            if (method === 'saveWorkspaceSettings') {
+              window.__snapshot.profile = { ...args, setupRequired: false, revision: args.revision + 1, ownerEmail: 'sample@example.test' };
+              result = { ok: true, profile: structuredClone(window.__snapshot.profile) };
+            }
             if (method === 'saveAutomaticEntry' && args.action === 'save') {
               window.__snapshot.automaticEntries = [{ ...args, id: args.id || 'sample-created-schedule', active: true }];
             }
@@ -1350,6 +1360,7 @@ test('year picker scopes journals and totals while lifetime group amounts remain
     __snapshot.transactions.push({ ...__snapshot.transactions[0], row: 99, fingerprint: 'sample-next-year',
       date: next + '-01-04', description: 'Sample future expense', amount: 75, trip: 'Sample project' });
     __snapshot.lifetimeGroups = { 'Sample project': { count: 2, amount: 125 } };
+    return refresh();
   });
   await navigate(page, 'transactions');
   await page.locator('#reportYearTrigger').click();
@@ -1371,6 +1382,7 @@ test('year picker scopes journals and totals while lifetime group amounts remain
 });
 
 test('queued month review remains assigned to its original year when the report year changes', async ({ page }) => {
+  await page.evaluate(() => { __snapshot.profile = { reportingYears: [state.data.config.year, state.data.config.year + 1] }; return refresh(); });
   await navigate(page, 'review');
   await page.evaluate(() => { __saveMode = 'pending'; });
   await page.locator('.month-status').first().selectOption('Complete');
@@ -1408,4 +1420,37 @@ test('transaction dates and automatic end dates can cross the selected report ye
   await expect(page.locator('dialog:modal')).toHaveCount(0);
   const schedule = await page.evaluate(() => __calls.find(call => call.method === 'saveAutomaticEntry'));
   expect(schedule.args).toMatchObject({ firstDate: year + '-12-31', endDate: (year + 1) + '-02-28' });
+});
+
+
+test('Profile saves reporting years and the year picker contains only those choices', async ({ page }) => {
+  await page.evaluate(() => openProfile());
+  const years = page.getByLabel('Reporting years', { exact: true });
+  await expect(years).toHaveValue(String(year));
+  await years.fill('bad year');
+  await page.locator('#saveProfile').click();
+  expect(await page.evaluate(() => __calls.some(call => call.method === 'saveWorkspaceSettings'))).toBe(false);
+  await years.fill(`${year}, ${year + 1}`);
+  await page.locator('#saveProfile').click();
+  await expect(page.locator('#saveProfile')).toBeEnabled();
+  const saved = await page.evaluate(() => __calls.find(call => call.method === 'saveWorkspaceSettings'));
+  expect(saved.args.reportingYears).toEqual([year, year + 1]);
+  await navigate(page, 'overview');
+  await page.locator('#reportYearTrigger').click();
+  expect(await page.locator('input[name="singleChoice"]').count()).toBe(2);
+  await expect(page.getByRole('radio', { name: String(year + 5), exact: true })).toHaveCount(0);
+  await page.locator('#choiceCancel').click();
+  await selectReportYear(page, year + 1);
+  await expect(page.locator('#content')).toContainText('No recent activity');
+  await page.evaluate(() => openProfile());
+  await expect(years).toHaveValue(`${year}, ${year + 1}`);
+  await years.fill(String(year));
+  await page.locator('#saveProfile').click();
+  await expect(page.locator('#saveProfile')).toBeEnabled();
+  await navigate(page, 'overview');
+  await expect(page.locator('#reportYearTrigger')).toContainText(String(year));
+  await page.locator('#reportYearTrigger').click();
+  await expect(page.getByRole('radio')).toHaveCount(1);
+  await page.locator('#choiceCancel').click();
+  await expect(page.locator('#content')).toContainText('Sample purchase');
 });
