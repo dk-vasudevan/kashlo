@@ -547,8 +547,8 @@
       }
       .dashboard-hero {
         display: grid;
-        grid-template-columns: 1.55fr 1fr;
-        gap: 19px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 15px;
         margin-bottom: 18px;
       }
       .dashboard-hero > .overview-metrics {
@@ -556,17 +556,18 @@
         margin-bottom: 0;
         gap: 10px;
       }
-      .dashboard-hero > .overview-metrics .metric { padding: 16px 20px; }
-      .dashboard-hero > .overview-metrics .metrichead { margin-bottom: 10px; }
+      .dashboard-hero > .overview-metrics .metric { padding: 13px 18px; }
+      .dashboard-hero > .overview-metrics .metrichead { margin-bottom: 6px; }
+      .dashboard-hero > .overview-metrics .metric strong { font-size: 24px; }
       .dashboard-hero > .overview-metrics .metric small { margin-top: 6px; }
       .flow-vault {
-        min-height: 268px;
+        min-height: 220px;
         position: relative;
         overflow: hidden;
         display: flex;
         flex-direction: column;
         justify-content: center;
-        padding: 30px;
+        padding: 23px;
         border: 1px solid #404c37;
         border-radius: 24px;
         background: #202b1d;
@@ -584,7 +585,7 @@
       .flow-copy {
         position: relative;
         z-index: 1;
-        max-width: 74%;
+        max-width: 100%;
       }
       .flow-label {
         color: #bdc7b7;
@@ -594,7 +595,7 @@
       }
       .flow-amount {
         display: block;
-        font-size: clamp(29px, 3.5vw, 51px);
+        font-size: clamp(1.75rem, 1.3rem + 1vw, 2.25rem);
         font-weight: 620;
         letter-spacing: -2px;
         line-height: 1.15;
@@ -639,12 +640,11 @@
       }
       .flow-art {
         position: absolute;
-        right: 17px;
-        top: 50%;
-        width: 160px;
-        height: 160px;
-        transform: translateY(-50%);
-        opacity: 0.82;
+        right: -25px;
+        bottom: -25px;
+        width: 130px;
+        height: 130px;
+        opacity: 0.35;
         pointer-events: none;
       }
       .flow-coin {
@@ -721,6 +721,28 @@
       }
       .overview-activity + .overview-activity { margin-top: 16px; }
       .overview-activity .cardhead h3 { margin: 0; font-size: 16px; font-weight: 600; }
+      #recentActivity { padding: 18px; }
+      #recentActivity .cardhead { flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+      .recent-summary { list-style: none; padding: 0; margin: 0; }
+      .recent-summary li {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+        gap: 5px 12px;
+        padding-block: 10px;
+        border-bottom: 1px solid var(--line);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .recent-summary li:last-child { border-bottom: 0; padding-bottom: 0; }
+      .recent-summary .amount { text-align: end; }
+      .recent-summary-meta {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        color: var(--muted);
+        font-size: 10px;
+      }
       .cardhead h2 {
         margin: 0;
         font-size: 15px;
@@ -1630,8 +1652,9 @@
           padding: 26px;
         }
         .dashboard-hero {
-          grid-template-columns: 1.35fr 1fr;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
         }
+        .dashboard-hero > #recentActivity { grid-column: 1 / -1; }
         .flow-vault {
           padding: 24px;
         }
@@ -1850,11 +1873,11 @@
           gap: 13px;
         }
         .flow-vault {
-          min-height: 240px;
-          padding: 25px;
+          min-height: 210px;
+          padding: 23px;
         }
         .flow-amount {
-          font-size: 40px;
+          font-size: 32px;
         }
         .flow-copy {
           max-width: 88%;
@@ -3420,7 +3443,7 @@
           "</div></nav>"
         );
       }
-      function flowHero(income, expenses, investments, cards) {
+      function flowHero(income, expenses, investments, cards, recent) {
         const balance = income - expenses - investments;
         const mood =
           loaded() && balance < 0
@@ -3444,7 +3467,7 @@
           esc(message) +
           '</span></div><div class="flow-art" aria-hidden="true"><div class="flow-orbit outer"></div><div class="flow-orbit"></div><div class="flow-coin">' +
           esc(currencySymbol()) +
-          '</div></div></section>' + cards + '</div>'
+          '</div></div></section>' + cards + recent + '</div>'
         );
       }
       let celebrationVersion = 0;
@@ -3519,7 +3542,11 @@
         const recent =
           '<section class="card overview-activity" id="recentActivity" aria-labelledby="recentActivityTitle"><div class="cardhead"><div><h2 id="recentActivityTitle">Recent activity</h2><p>Latest 5 transactions · ' +
           esc(MONTHS[state.month]) + ' ' + esc(settings()?.year || "") + '</p></div><button class="textlink" data-nav="transactions">View all transactions ↗</button></div>' +
-          transactionTable(latest.slice(0, 5), 5, false, true, false, { scope: "overview-recent", label: "Latest five transactions" }) + '</section>';
+          (latest.length ? '<ul class="recent-summary" aria-label="Latest five transactions">' + latest.slice(0, 5).map(entry =>
+            '<li><strong class="recent-description">' + esc(entry.description || "Missing description") + '</strong><span class="amount">' +
+            esc(money(entry.amount)) + '</span><span class="recent-summary-meta"><time datetime="' + esc(entry.date) + '">' +
+            esc(dateLabel(entry.date)) + '</time><span>' + esc(entry.category || "Missing category") + '</span></span></li>').join('') + '</ul>' :
+            empty(loaded() ? "No recent activity" : "Your entries will appear here", loaded() ? "Add a transaction or choose another month." : "Connect your sheet to see recent transactions.")) + '</section>';
         const byMethod = new Map();
         latest.forEach(entry => {
           const method = visiblePaymentMethod(entry);
@@ -3536,9 +3563,8 @@
           }).join("") + '</section>' : "";
         // The annual totals use all loaded entries for each journal, independent of the selected month.
         return (
-          flowHero(income, expenses, investments, cards) +
+          flowHero(income, expenses, investments, cards, recent) +
           note +
-          recent +
           methodActivity +
           '<div class="grid" style="margin-top:23px">' +
           trend +

@@ -1921,8 +1921,10 @@ test("payment UI manages optional accounts/apps without losing transaction field
     assert.doesNotMatch(element("#content").innerHTML, /Google Pay/);
     assert.match(
       element("#content").innerHTML,
-      /id="(?:overview-[^"]+-)?transaction-[^"]+-method"><span class="mobile-field-label">Payment method<\/span>UPI<\/td><td[^>]+id="(?:overview-[^"]+-)?transaction-[^"]+-detail"><span class="mobile-field-label">Payment account \/ app<\/span><\/td>/,
+      /id="(?:overview-[^"]+-)?transaction-[^"]+-detail"><span class="mobile-field-label">Payment account \/ app<\/span><\/td>/,
     );
+    if (view === "transactions") assert.match(element("#content").innerHTML,
+      /Payment method<\/span>UPI<\/td>/);
   }
   browser.entry = JSON.parse(JSON.stringify(f.context.getData().transactions.find(t => t.amount === 135)));
   vm.runInContext("openEntry(entry)", browser);
@@ -4716,7 +4718,7 @@ test("expense group records paginate while Overview shows five recent entries an
   assert.equal(tableKeys(b.grouped).length, 25);
   assert.match(b.grouped, /Page 1 of 7/);
   vm.runInContext('state.view="overview";var overviewHtml=overview();', b);
-  assert.equal(tableKeys(b.overviewHtml).filter(key => key.startsWith("overview-recent|")).length, 5);
+  assert.equal((b.overviewHtml.match(/class="recent-description"/g) || []).length, 5);
   assert.equal(tableKeys(b.overviewHtml).filter(key => key.startsWith("overview-method-0|")).length, 3);
   assert.doesNotMatch(b.overviewHtml, /data-edit-row|data-delete-row|data-select-row|id="selectPageTransactions"|<th>Actions/);
   assert.doesNotMatch(b.overviewHtml, /aria-label="Transaction pages"/);

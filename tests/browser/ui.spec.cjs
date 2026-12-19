@@ -1247,9 +1247,13 @@ test('Overview shows five recent records and three per payment method without ed
   await expect(page.getByRole('region', { name: 'Monthly checkpoints' })).toHaveCount(0);
   await expect(page.locator('.dashboard-hero > .overview-metrics .metric')).toHaveCount(3);
   const recent = page.locator('#recentActivity');
-  await expect(recent.locator('.transaction-record')).toHaveCount(5);
-  const descriptions = await recent.locator('.desc').allTextContents();
+  await expect(recent.locator('.recent-summary li')).toHaveCount(5);
+  const descriptions = await recent.locator('.recent-description').allTextContents();
   expect(descriptions.map(text => text.replace('Expense', '').trim())).toEqual([24, 23, 22, 21, 20].map(n => 'Sample activity ' + n));
+  await expect(recent.locator('time')).toHaveCount(5);
+  await expect(recent.locator('.recent-summary .amount')).toHaveCount(5);
+  await expect(recent.locator('.recent-summary-meta > span')).toHaveCount(5);
+  await expect(recent.locator('[data-details-row], table')).toHaveCount(0);
   await expect(page.locator('[data-recent-method]')).toHaveCount(6);
   for (const method of ['Bank transfer', 'Card', 'UPI', 'Cash', 'Wallet', '']) {
     const section = page.locator('[data-recent-method]').filter({ has: page.getByRole('heading', { name: method || 'Not recorded', exact: true }) });
@@ -1270,16 +1274,18 @@ test('Overview shows five recent records and three per payment method without ed
         button.getAttribute('aria-controls').split(' ').every(id => button.closest('tr').contains(document.getElementById(id)))) };
   });
   expect(structure).toEqual({ unique: true, controlsResolve: true });
-  const first = recent.locator('[data-details-row]').first();
-  if (await first.isVisible()) {
-    await first.click();
-    await expect(first).toHaveAttribute('aria-expanded', 'true');
-    const repeated = page.locator('[data-recent-method] [data-details-row="25"]');
-    await expect(repeated).toHaveAttribute('aria-expanded', 'false');
-    await page.evaluate(() => refresh({ incremental: true }));
-    await expect(first).toHaveAttribute('aria-expanded', 'true');
-    await expect(repeated).toHaveAttribute('aria-expanded', 'false');
+  const flow = await page.locator('.flow-vault').boundingBox();
+  const metrics = await page.locator('.dashboard-hero > .overview-metrics').boundingBox();
+  const activity = await recent.boundingBox();
+  if (page.viewportSize().width > 1150) {
+    expect(Math.abs(flow.y - activity.y)).toBeLessThan(2);
+    expect(flow.x + flow.width).toBeLessThan(metrics.x);
+    expect(metrics.x + metrics.width).toBeLessThan(activity.x);
+  } else if (page.viewportSize().width <= 760) {
+    expect(metrics.y).toBeGreaterThanOrEqual(flow.y + flow.height);
+    expect(activity.y).toBeGreaterThanOrEqual(metrics.y + metrics.height);
   }
+  expect(await recent.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: test.info().outputPath('overview-activity.png'), fullPage: true, style: '#activityContainer { visibility: hidden; }' });
 });
