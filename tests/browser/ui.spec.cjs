@@ -104,8 +104,20 @@ async function openApp(page) {
             }
             if (method === 'managePaymentOption') {
               window.__snapshot.paymentOptions[args.method] ||= [];
-              window.__snapshot.paymentOptions[args.method].push(args.name);
-              result = { paymentOptions: window.__snapshot.paymentOptions, created: true };
+              window.__snapshot.paymentAccountDetails ||= [];
+              if (!window.__snapshot.paymentOptions[args.method].includes(args.name)) {
+                window.__snapshot.paymentOptions[args.method].push(args.name);
+                window.__snapshot.paymentAccountDetails.push({ method: args.method, name: args.name, ...args.accountDetails });
+              }
+              result = { name: args.name, paymentOptions: window.__snapshot.paymentOptions, created: true,
+                accountDetails: window.__snapshot.paymentAccountDetails.find(record => record.method === args.method && record.name === args.name) };
+            }
+            if (method === 'manageChoice' && args.kind === 'paymentName' && args.action === 'edit') {
+              window.__snapshot.paymentAccountDetails ||= [];
+              window.__snapshot.paymentOptions[args.method] = window.__snapshot.paymentOptions[args.method].map(name => name === args.name ? args.newName : name);
+              const previous = window.__snapshot.paymentAccountDetails.find(record => record.method === args.method && record.name === args.name);
+              window.__snapshot.paymentAccountDetails = window.__snapshot.paymentAccountDetails.filter(record => record !== previous);
+              window.__snapshot.paymentAccountDetails.push({ ...previous, ...args.accountDetails, method: args.method, name: args.newName });
             }
             if (method === 'addLookupOption') {
               const category = args.newCategory || args.category || args.name;
@@ -1669,4 +1681,78 @@ test('Automation logs recover from read errors and label unfinished scans honest
   await expect(page.locator('.automation-log-table')).toContainText('Started — no completion recorded');
   await expect(page.locator('.automation-log-table')).toContainText('Some transactions could already be recorded');
   await expect(page.locator('.automation-log-table')).not.toContainText('undefined emails');
+});
+
+test('Manage saves optional credit card details, prefills editing and clears billing day for debit cards', async ({ page }) => {
+  await navigate(page, 'payments'); await page.locator('[data-manage="payments"]').click();
+  await page.locator('#addManagePaymentAccount').click();
+  await page.locator('#paymentOptionType').selectOption('Card');
+  await page.locator('#paymentOptionName').fill('Sample credit card');
+  await expect(page.locator('#paymentAccountKind')).toHaveValue('card');
+  await expect(page.locator('#paymentAccountBillingField')).toBeHidden();
+  await page.locator('#paymentAccountCardType').selectOption('credit');
+  await expect(page.locator('#paymentAccountBillingField')).toBeVisible();
+  await page.locator('#paymentAccountLast4').fill('0012');
+  await expect(page.locator('#paymentAccountLast4')).toHaveAttribute('type', 'text');
+  await expect(page.locator('#paymentAccountLast4')).toHaveAttribute('inputmode', 'numeric');
+  await page.locator('#paymentAccountBillingDay').fill('23');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('#addPaymentOption').click();
+  await page.getByRole('button', { name: 'Edit Sample credit card', exact: true }).click();
+  await expect(page.locator('#manageAccountLast4')).toHaveValue('0012');
+  await expect(page.locator('#manageAccountBillingDay')).toHaveValue('23');
+  await expect(page.locator('#manageAccountCardType')).toHaveValue('credit');
+  // A background snapshot must not replace the metadata version captured when this editor opened.
+  await page.evaluate(() => { state.data.paymentAccountDetails.find(record => record.name === 'Sample credit card').last4 = '1111'; });
+  await page.locator('#manageAccountCardType').selectOption('debit');
+  await expect(page.locator('#manageAccountBillingField')).toBeHidden();
+  await expect(page.locator('#manageAccountBillingDay')).toBeDisabled();
+  await page.locator('#saveManageChoice').click();
+  const call = await page.evaluate(() => __calls.find(call => call.method === 'manageChoice'));
+  expect(call.args.accountDetails).toEqual({ kind: 'card', cardType: 'debit', last4: '0012', billingDay: '' });
+  expect(call.args.previousAccountDetails.last4).toBe('0012');
+});
+test('Saved bank and card suffixes prefill Gmail setup and editing an existing source retains its configured suffix', async ({ page }) => {
+  await page.evaluate(() => {
+    state.data.paymentOptions['Bank transfer'] = ['Sample savings'];
+    state.data.paymentAccountDetails = [{ method: 'Bank transfer', name: 'Sample savings', kind: 'bank', cardType: '', last4: '0001', billingDay: '' },
+      { method: 'Card', name: 'Sample card', kind: 'card', cardType: 'credit', last4: '0012', billingDay: '23' }];
+  });
+  await navigate(page, 'payments'); await page.locator('[data-manage="gmail"]').click();
+  await page.locator('#addGmailSource').click();
+  await page.locator('#gmailMethod').selectOption('Card');
+  await page.locator('#gmailDetail').selectOption('Sample card');
+  await expect(page.locator('#gmailLast4')).toHaveValue('0012');
+  await expect(page.locator('#gmailChannel')).toHaveValue('card');
+  await page.locator('#gmailMethod').selectOption('Bank transfer');
+  await page.locator('#gmailDetail').selectOption('Sample savings');
+  await expect(page.locator('#gmailLast4')).toHaveValue('0001');
+  await expect(page.locator('#gmailChannel')).toHaveValue('bank');
+  await expect(page.locator('#gmailSender')).toHaveValue('');
+  await page.locator('#gmailLast4').fill('9999');
+  await page.locator('#gmailDetail').selectOption('');
+  await expect(page.locator('#gmailLast4')).toHaveValue('9999');
+  await page.locator('#cancelGmailSource').click();
+  await page.evaluate(() => openGmailSource({ id: 'fictional-source', method: 'Bank transfer', detail: 'Sample savings', sender: 'alerts@example.test', last4: '4321', channel: 'upi' }));
+  await expect(page.locator('#gmailLast4')).toHaveValue('4321');
+  await expect(page.locator('#gmailChannel')).toHaveValue('upi');
+  await page.locator('#cancelGmailSource').click();
+  expect(await page.evaluate(() => __calls.some(call => call.method === 'saveGmailImports'))).toBe(false);
+});
+test('All account details stay optional and changing payment method clears the previous card draft', async ({ page }) => {
+  await navigate(page, 'payments'); await page.locator('[data-manage="payments"]').click();
+  await page.locator('#addManagePaymentAccount').click();
+  await page.locator('#paymentOptionType').selectOption('Card');
+  await page.locator('#paymentAccountCardType').selectOption('credit');
+  await page.locator('#paymentAccountLast4').fill('0012');
+  await page.locator('#paymentAccountBillingDay').fill('23');
+  await page.locator('#paymentOptionType').selectOption('Bank transfer');
+  await expect(page.locator('#paymentAccountKind')).toHaveValue('bank');
+  await expect(page.locator('#paymentAccountLast4')).toHaveValue('');
+  await expect(page.locator('#paymentAccountCardField')).toBeHidden();
+  await expect(page.locator('#paymentAccountBillingField')).toBeHidden();
+  await page.locator('#paymentOptionName').fill('Sample bank account');
+  await page.locator('#addPaymentOption').click();
+  const call = await page.evaluate(() => __calls.find(call => call.method === 'managePaymentOption'));
+  expect(call.args.accountDetails).toEqual({ kind: 'bank', cardType: '', last4: '', billingDay: '' });
 });

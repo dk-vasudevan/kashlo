@@ -1245,6 +1245,7 @@ function dataSnapshot_(requestedYear) {
     automaticEntries: automaticEntries_(book).filter(entry => !entry.deleted),
     gmailImports: gmailSnapshot_(book),
     paymentOptions: paymentOptions_(book, paymentMethods, paymentRecords),
+    paymentAccountDetails: paymentAccountDetails_(paymentRecords),
     trips: groups,
     groupStatuses,
     monthStatus: monthStatuses_(book, selectedYear),
@@ -2340,20 +2341,58 @@ function ensurePaymentStorage_(book) {
   // A deletion shifts physical row numbers; reread only when migration changed the sheet.
   return removed.length ? paymentRecords_(book) : records;
 }
+const PAYMENT_ACCOUNT_HEADERS_ = ["Account kind", "Card type", "Last four digits", "Billing day"];
+function paymentAccountStorage_(sheet) {
+  const width = Math.max(0, Math.min(4, sheet.getMaxColumns() - 3));
+  const headers = width ? sheet.getRange(1, 4, 1, width).getDisplayValues()[0] : [];
+  if (headers.some((value, i) => value && value !== PAYMENT_ACCOUNT_HEADERS_[i])) {
+    throw new Error("Payment Methods columns D–G contain other data. Keep them clear for optional account details.");
+  }
+  if (width && headers.some(value => !value) && sheet.getLastRow() > 1) {
+    const range = sheet.getRange(2, 4, sheet.getLastRow() - 1, width), values = range.getDisplayValues(), formulas = range.getFormulas();
+    if (values.some((row, i) => row.some((value, j) => !headers[j] && (value || formulas[i][j]))))
+      throw new Error("Payment Methods columns D–G contain other data. Keep them clear for optional account details.");
+  }
+  return headers.length === 4 && headers.every((value, i) => value === PAYMENT_ACCOUNT_HEADERS_[i]);
+}
+function paymentAccountValues_(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Choose valid account details.");
+  const kind = String(value.kind || ""), cardType = String(value.cardType || ""),
+    last4 = String(value.last4 ?? "").trim(), billingDay = String(value.billingDay ?? "").trim();
+  if (!["", "bank", "card", "other"].includes(kind) || !["", "credit", "debit", "other"].includes(cardType) || (cardType && kind !== "card"))
+    throw new Error("Choose a valid account kind and card type.");
+  if (last4 && (!/^[0-9]{4}$/.test(last4) || !["bank", "card"].includes(kind)))
+    throw new Error("Enter only the last four digits of the bank account or card.");
+  if (billingDay && (kind !== "card" || cardType !== "credit" || !/^(?:[1-9]|[12][0-9]|3[01])$/.test(billingDay)))
+    throw new Error("Choose a billing day from 1 to 31 for a credit card.");
+  return { kind, cardType, last4, billingDay };
+}
+function writePaymentAccount_(sheet, row, details) {
+  const initialized = paymentAccountStorage_(sheet);
+  if (sheet.getMaxColumns() < 7) sheet.insertColumnsAfter(sheet.getMaxColumns(), 7 - sheet.getMaxColumns());
+  const textRow = values => [values.map(value => SpreadsheetApp.newRichTextValue().setText(value).build())];
+  if (!initialized) {
+    sheet.getRange(1, 4, 1, 4).setRichTextValues(textRow(PAYMENT_ACCOUNT_HEADERS_))
+      .setBackground("#23614a").setFontColor("#ffffff").setFontWeight("bold").setWrap(true);
+    for (let column = 4; column <= 7; column++) sheet.setColumnWidth(column, 160);
+  }
+  // Rich text preserves leading zeroes and never interprets identifier text as formulas.
+  sheet.getRange(row, 4, 1, 4).setRichTextValues(textRow([details.kind, details.cardType, details.last4, details.billingDay]));
+}
 function paymentRecords_(book) {
   const sheet = book.getSheetByName(workspaceConfig_().paymentMethodsSheet);
   if (!sheet || sheet.getMaxRows() < 2) return [];
-  return sheet
-    .getRange(2, 1, sheet.getMaxRows() - 1, 3)
-    .getDisplayValues()
-    .map((r, i) => ({
-      method: r[0],
-      name: r[1],
-      active: r[2] === "Yes",
-      removed: normalized_(r[2]) === "no",
-      row: i + 2,
-    }))
-    .filter((r) => r.name);
+  // Read headers and records together; snapshots reuse this batch for options and details.
+  const rows = sheet.getRange(1, 1, sheet.getMaxRows(), Math.min(7, sheet.getMaxColumns())).getDisplayValues();
+  const metadata = rows[0].length >= 7 && PAYMENT_ACCOUNT_HEADERS_.every((header, i) => rows[0][i + 3] === header);
+  return rows.slice(1).map((r, i) => ({
+    method: r[0], name: r[1], active: r[2] === "Yes", removed: normalized_(r[2]) === "no", row: i + 2,
+    kind: metadata ? r[3] : "", cardType: metadata ? r[4] : "", last4: metadata ? r[5] : "", billingDay: metadata ? r[6] : ""
+  })).filter(r => r.name);
+}
+function paymentAccountDetails_(records) {
+  return records.filter(record => record.active).map(({ method, name, kind, cardType, last4, billingDay }) =>
+    ({ method, name, kind, cardType, last4, billingDay }));
 }
 // Legacy custom-only lists include defaults until their one-time migration.
 function paymentMethods_(book) {
@@ -2511,52 +2550,38 @@ function clearPaymentReferences_(plan, wholeMethod) {
 }
 // Remove reusable payment accounts/apps and their transaction references; keep financial rows.
 function managePaymentOption(input) {
-  if (!input || !["add", "remove"].includes(input.action))
-    throw new Error("Choose add or remove.");
-  const method = String(input.method || ""),
-    name = String(input.name || "").trim();
+  if (!input || !["add", "remove"].includes(input.action)) throw new Error("Choose add or remove.");
+  const method = String(input.method || ""), name = String(input.name || "").trim();
   if (!method || !name || name.length > 100)
-    throw new Error(
-      "Choose a payment method and enter an account / app name up to 100 characters.",
-    );
-  return withWorkspaceWrite_(input, () => {
-    const book = book_();
-    const records = ensurePaymentStorage_(book);
-    if (method === "Cash" || !paymentMethods_(book).includes(method))
-      throw new Error("Choose an available payment method.");
-    const existing = records.find(
-      (r) => r.method === method && normalized_(r.name) === normalized_(name),
-    );
-    if (input.action === "remove" && !existing)
-      throw new Error(
-        "This payment account / app is no longer available. Refresh the app.",
-      );
-    const sheet = book.getSheetByName(workspaceConfig_().paymentMethodsSheet);
+    throw new Error("Choose a payment method and enter an account / app name up to 100 characters.");
+  return withWorkspaceWrite_(input, ({ book, existing, details }) => {
+    const records = ensurePaymentStorage_(book), sheet = book.getSheetByName(workspaceConfig_().paymentMethodsSheet);
     if (input.action === "remove") {
       clearPaymentReferences_(paymentReferencePlan_(book, method, name), false);
-      records
-        .filter(
-          (record) =>
-            record.method === method &&
-            normalized_(record.name) === normalized_(name),
-        )
-        .sort((a, b) => b.row - a.row)
-        .forEach((record) => sheet.deleteRow(record.row));
+      records.filter(record => record.method === method && normalized_(record.name) === normalized_(name))
+        .sort((a, b) => b.row - a.row).forEach(record => sheet.deleteRow(record.row));
     } else {
-      const row = existing
-        ? existing.row
-        : Math.max(1, ...records.map((r) => r.row)) + 1;
-      if (row > sheet.getMaxRows())
-        sheet.insertRowsAfter(sheet.getMaxRows(), 1);
+      const current = records.find(record => record.method === method && normalized_(record.name) === normalized_(name));
+      const row = current ? current.row : Math.max(1, ...records.map(record => record.row)) + 1;
+      if (row > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), row - sheet.getMaxRows());
+      if (details) writePaymentAccount_(sheet, row, details);
       literal_(sheet.getRange(row, 1), method);
       literal_(sheet.getRange(row, 2), existing ? existing.name : name);
       literal_(sheet.getRange(row, 3), "Yes");
     }
-    return {
-      ok: true,
-      name: existing ? existing.name : name,
-      paymentOptions: paymentOptions_(book),
-    };
+    const updated = paymentRecords_(book);
+    return { ok: true, name: existing ? existing.name : name, paymentOptions: paymentOptions_(book, paymentMethods_(book), updated),
+      accountDetails: paymentAccountDetails_(updated).find(record => record.method === method && normalized_(record.name) === normalized_(name)) || null };
+  }, () => {
+    const book = book_(), records = paymentRecords_(book);
+    if (method === "Cash" || !paymentMethods_(book).includes(method)) throw new Error("Choose an available payment method.");
+    const existing = records.find(record => record.method === method && normalized_(record.name) === normalized_(name));
+    if (input.action === "remove" && !existing) throw new Error("This payment account / app is no longer available. Refresh the app.");
+    // Reusing an existing name must not silently replace its saved metadata.
+    const details = input.action === "add" && !existing && input.accountDetails !== undefined ? paymentAccountValues_(input.accountDetails) : null;
+    const sheet = book.getSheetByName(workspaceConfig_().paymentMethodsSheet);
+    if (details && sheet) paymentAccountStorage_(sheet);
+    return { book, existing, details };
   });
 }
 
@@ -2804,7 +2829,16 @@ function managedChoicePlan_(input) {
     if (input.kind === "paymentType" && input.action === "edit" && newName === "Cash" &&
         records.some(record => record.method === method && !record.removed))
       throw new Error("Remove this method's saved accounts/apps before renaming it to Cash.");
-    return { ...plan, methods, records, method,
+    const details = input.kind === "paymentName" && input.action === "edit" && input.accountDetails !== undefined
+      ? paymentAccountValues_(input.accountDetails) : null;
+    if (details) {
+      paymentAccountStorage_(book.getSheetByName(workspaceConfig_().paymentMethodsSheet));
+      const previous = input.previousAccountDetails, current = records.find(record => record.method === method && record.name === name);
+      if (previous !== undefined && (!previous || typeof previous !== "object" || Array.isArray(previous) ||
+          ["kind", "cardType", "last4", "billingDay"].some(key => String(previous[key] || "") !== String(current[key] || ""))))
+        throw new Error("This account's details changed. Refresh before saving.");
+    }
+    return { ...plan, methods, records, method, details,
       paymentReferences: input.action === "remove" ? paymentReferencePlan_(book, method,
         input.kind === "paymentType" ? undefined : name) : [] };
   }
@@ -2895,7 +2929,10 @@ function manageChoice(input) {
         clearPaymentReferences_(plan.paymentReferences, input.kind === "paymentType");
         affected.sort((a, b) => b.row - a.row).forEach(r => sheet.deleteRow(r.row));
       } else {
-        affected.forEach(r => literal_(sheet.getRange(r.row, input.kind === "paymentType" ? 1 : 2), newName));
+        affected.forEach(r => {
+          if (plan.details) writePaymentAccount_(sheet, r.row, plan.details);
+          literal_(sheet.getRange(r.row, input.kind === "paymentType" ? 1 : 2), newName);
+        });
       }
       if (input.kind === "paymentType") {
         replaceChoiceColumn_(book.getSheetByName(workspaceConfig_().paymentTypesSheet), 1,

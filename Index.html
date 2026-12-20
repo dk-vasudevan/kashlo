@@ -4338,6 +4338,7 @@
           lookup = ["description", "category"].includes(choice.kind),
           categories = state.data.categories[choice.type] || [],
           needsCategory = choice.kind === "description" && editing;
+        const accountBefore = editing && choice.kind === 'paymentName' ? { ...savedPaymentAccount(choice.method, choice.name) } : null;
         const label = { paymentType: "payment method", paymentName: "payment account / app",
           description: "description", category: "category", group: "expense group" }[choice.kind];
         const paymentNotice = editing
@@ -4372,6 +4373,7 @@
             selectOptions(categories, choice.previousCategory) +
             '</select></div>' : '') +
           (needsCategory ? descriptionDefaultFields("manageDefault", choice.type, descriptionDefaults(choice.type, choice.name)) : "") +
+          (editing && choice.kind === 'paymentName' ? paymentAccountFields('manageAccount', choice.method, choice.name) : '') +
           '</div><p id="manageChoiceError" class="formerror" role="alert"></p><div class="modal-footer">' +
           '<button type="button" class="button outline" id="cancelManageChoice" autofocus>Cancel</button>' +
           '<button class="button' + (editing ? '' : ' danger') + '" id="saveManageChoice">' +
@@ -4381,6 +4383,7 @@
         $("#cancelManageChoice").onclick = close;
         (editing ? $("#manageChoiceName") : $("#cancelManageChoice")).focus();
         if (needsCategory) bindDescriptionDefaults("manageDefault");
+        if (editing && choice.kind === 'paymentName') bindPaymentAccountFields('manageAccount');
         const requestId = id();
         let manageSubmitted = false;
         $("#manageChoiceForm").onsubmit = async event => {
@@ -4389,6 +4392,10 @@
           if (state.saveBusy) return;
           const payload = { ...choice, requestId, confirmed: !editing };
           if (editing) payload.newName = $("#manageChoiceName").value;
+          if (editing && choice.kind === 'paymentName') {
+            payload.accountDetails = readPaymentAccountFields('manageAccount');
+            payload.previousAccountDetails = accountBefore;
+          }
           if (needsCategory) {
             payload.category = $("#manageChoiceCategory").value;
             try { payload.defaults = readDescriptionDefaults("manageDefault"); }
@@ -4485,7 +4492,20 @@
           $("#gmailDetail").innerHTML = '<option value="">Not recorded</option>' +
             (selected && !accounts.includes(selected) ? '<option selected disabled value="' + esc(selected) + '">' + esc(selected) + ' (removed)</option>' : '') + selectOptions(accounts, selected);
         };
-        $("#gmailMethod").onchange = () => populate(); populate(existing?.detail || '');
+        let autoSuffix = '';
+        const prefillAccount = () => {
+          const method = $('#gmailMethod').value, details = savedPaymentAccount(method, $('#gmailDetail').value);
+          const suffix = $('#gmailLast4');
+          if (details?.last4) { suffix.value = details.last4; autoSuffix = details.last4; }
+          else if (autoSuffix && suffix.value === autoSuffix) { suffix.value = ''; autoSuffix = ''; }
+          const channel = details?.kind === 'card' ? 'card' : details?.kind === 'bank' ? 'bank' :
+            method.toLowerCase() === 'upi' ? 'upi' : defaultAccountKind(method) === 'card' ? 'card' : defaultAccountKind(method) === 'bank' ? 'bank' : '';
+          if (channel) $('#gmailChannel').value = channel;
+        };
+        $("#gmailMethod").onchange = () => { populate(); prefillAccount(); };
+        $('#gmailDetail').onchange = prefillAccount;
+        populate(existing?.detail || '');
+        if (!editing) prefillAccount();
         $("#gmailSourceCheckPermissions").onclick = () => checkGmailPermissions("gmailSource");
         $("#gmailSourceForm").onsubmit = async event => {
           event.preventDefault();
@@ -5250,14 +5270,61 @@
         openManageAddDialog("Add payment method", '<div class="field"><label for="managePaymentTypeName">Payment method name</label><input id="managePaymentTypeName" autofocus autocomplete="off" maxlength="60" placeholder="For example, Wallet or Cheque"><small>Custom methods can be used on their own, or with an optional account / app.</small></div><p class="formerror" id="managePaymentTypeError" role="alert"></p><div class="modal-footer"><button type="button" class="button outline" id="cancelPaymentMethod">Cancel</button><button type="button" class="button" id="manageSavePaymentType">Add payment method</button></div>', "cancelPaymentMethod");
         bindPaymentTypeCreator();
       }
+      function savedPaymentAccount(method, name) {
+        return state.data?.paymentAccountDetails?.find(record => record.method === method && record.name === name);
+      }
+      function defaultAccountKind(method) {
+        return method?.toLowerCase() === 'card' ? 'card' : method?.toLowerCase() === 'bank transfer' ? 'bank' : '';
+      }
+      function paymentAccountFields(prefix, method, name = '') {
+        const details = savedPaymentAccount(method, name) || {}, kind = details.kind || defaultAccountKind(method);
+        return '<div class="field full"><label for="' + prefix + 'Kind">Account details (optional)</label><select id="' + prefix + 'Kind" name="accountKind">' +
+          [['', 'Not specified'], ['bank', 'Bank account'], ['card', 'Card'], ['other', 'Other / app']].map(([value, label]) => '<option value="' + value + '"' + (value === kind ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></div>' +
+          '<div class="field" id="' + prefix + 'CardField"><label for="' + prefix + 'CardType">Card type (optional)</label><select id="' + prefix + 'CardType" name="cardType">' +
+          [['', 'Not specified'], ['credit', 'Credit card'], ['debit', 'Debit card'], ['other', 'Other']].map(([value, label]) => '<option value="' + value + '"' + (value === details.cardType ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></div>' +
+          '<div class="field" id="' + prefix + 'SuffixField"><label for="' + prefix + 'Last4">Last four digits (optional)</label><input id="' + prefix + 'Last4" name="last4" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" aria-describedby="' + prefix + 'SuffixHelp" value="' + esc(details.last4 || '') + '"><small id="' + prefix + 'SuffixHelp">Only the last four digits of the account or card. Never enter the full number, PIN, or CVV.</small></div>' +
+          '<div class="field full" id="' + prefix + 'BillingField"><label for="' + prefix + 'BillingDay">Bill generation day (optional)</label><input id="' + prefix + 'BillingDay" name="billingDay" type="number" inputmode="numeric" min="1" max="31" step="1" aria-describedby="' + prefix + 'BillingHelp" value="' + esc(details.billingDay || '') + '"><small id="' + prefix + 'BillingHelp">Day of the month, from 1 to 31, when your credit card bill is usually generated. Saved for reference; it does not create a payment.</small></div>';
+      }
+      function bindPaymentAccountFields(prefix) {
+        const sync = () => {
+          const kind = $('#' + prefix + 'Kind').value, card = kind === 'card', suffix = card || kind === 'bank';
+          $('#' + prefix + 'CardField').hidden = !card;
+          $('#' + prefix + 'CardType').disabled = !card;
+          $('#' + prefix + 'SuffixField').hidden = !suffix;
+          $('#' + prefix + 'Last4').disabled = !suffix;
+          const credit = card && $('#' + prefix + 'CardType').value === 'credit';
+          $('#' + prefix + 'BillingField').hidden = !credit;
+          $('#' + prefix + 'BillingDay').disabled = !credit;
+        };
+        $('#' + prefix + 'Kind').onchange = sync;
+        $('#' + prefix + 'CardType').onchange = sync;
+        sync();
+      }
+      function readPaymentAccountFields(prefix) {
+        const kind = $('#' + prefix + 'Kind').value, cardType = kind === 'card' ? $('#' + prefix + 'CardType').value : '';
+        return { kind, cardType, last4: ['card', 'bank'].includes(kind) ? $('#' + prefix + 'Last4').value.trim() : '',
+          billingDay: cardType === 'credit' ? $('#' + prefix + 'BillingDay').value : '' };
+      }
+      function paymentAccountSummary(method, name) {
+        const record = savedPaymentAccount(method, name);
+        if (!record) return '';
+        return [record.kind === 'card' ? ({ credit: 'Credit card', debit: 'Debit card', other: 'Other card' }[record.cardType] || 'Card') : record.kind === 'bank' ? 'Bank account' : '',
+          record.last4 ? 'Ending ' + record.last4 : '', record.kind === 'card' && record.cardType === 'credit' && record.billingDay ? 'Bill day ' + record.billingDay : ''].filter(Boolean).join(' · ');
+      }
       function openPaymentAccountForm() {
         if (state.saveBusy || !loaded() || !namedPaymentMethods().length) return;
         paymentChoiceVersion++;
         openManageAddDialog("Add account / app",
           '<form id="paymentOptionForm"><div class="formgrid"><div class="field"><label for="paymentOptionType">Payment method</label><select id="paymentOptionType">' +
           selectOptions(namedPaymentMethods(), state.paymentOptionType) +
-          '</select></div><div class="field"><label for="paymentOptionName">Payment account / app</label><input id="paymentOptionName" required autofocus autocomplete="off" maxlength="100" placeholder="For example, Example Bank savings"></div></div><div class="modal-footer"><button type="button" class="button outline" id="cancelPaymentAccount">Cancel</button><button class="button" id="addPaymentOption">Add account / app</button></div><p class="formerror" id="paymentOptionError" role="alert"></p></form>', "cancelPaymentAccount");
-        $("#paymentOptionType").onchange = event => { paymentChoiceVersion++; state.paymentOptionType = event.target.value; };
+          '</select></div><div class="field"><label for="paymentOptionName">Payment account / app</label><input id="paymentOptionName" required autofocus autocomplete="off" maxlength="100" placeholder="For example, Example Bank savings"></div>' + paymentAccountFields('paymentAccount', state.paymentOptionType) + '</div><div class="modal-footer"><button type="button" class="button outline" id="cancelPaymentAccount">Cancel</button><button class="button" id="addPaymentOption">Add account / app</button></div><p class="formerror" id="paymentOptionError" role="alert"></p></form>', "cancelPaymentAccount");
+        bindPaymentAccountFields('paymentAccount');
+        $("#paymentOptionType").onchange = event => {
+          paymentChoiceVersion++; state.paymentOptionType = event.target.value;
+          $('#paymentAccountKind').value = defaultAccountKind(event.target.value);
+          $('#paymentAccountCardType').value = ''; $('#paymentAccountLast4').value = ''; $('#paymentAccountBillingDay').value = '';
+          $('#paymentAccountKind').onchange();
+        };
         let requestId = id();
         let accountSubmitted = false;
         $("#paymentOptionForm").onsubmit = async event => {
@@ -5267,15 +5334,22 @@
           accountSubmitted = true;
           $("#addPaymentOption").disabled = true;
           const method = $("#paymentOptionType").value, name = $("#paymentOptionName").value;
-          return queueChange("managePaymentOption", { action: "add", method, name, requestId }, "Add account / app: " + name,
-            { onSuccess: result => { state.data.paymentOptions = result.paymentOptions; } });
+          return queueChange("managePaymentOption", { action: "add", method, name, accountDetails: readPaymentAccountFields('paymentAccount'), requestId }, "Add account / app: " + name,
+            { onSuccess: result => {
+              state.data.paymentOptions = result.paymentOptions;
+              if (result.accountDetails) {
+                state.data.paymentAccountDetails ||= [];
+                state.data.paymentAccountDetails = state.data.paymentAccountDetails.filter(record => record.method !== method || record.name !== result.name);
+                state.data.paymentAccountDetails.push({ method, name: result.name, ...result.accountDetails });
+              }
+            } });
         };
       }
       function payments() {
         if (!namedPaymentMethods().includes(state.paymentOptionType))
           state.paymentOptionType = namedPaymentMethods()[0] || "";
         return (
-          '<div class="notice"><strong>Payment method</strong> means how you paid: Bank transfer, Card, UPI, Cash, or Wallet. <strong>Payment account / app</strong> means the specific account, card, or app used. For example: Bank transfer → Example Bank savings; Card → Example credit card; UPI → Example UPI app. Cash needs no account or app. Add, edit, or remove either here. Removing a choice clears its matching payment fields in your sheet; transactions and amounts are kept.</div><div class="cardhead automatic-heading"><h2>Payment methods</h2><div class="reviewactions"><button type="button" class="button" id="addManagePaymentMethod" aria-haspopup="dialog">+ Add payment method</button><button type="button" class="button outline" id="addManagePaymentAccount" aria-haspopup="dialog"' +
+          '<div class="notice"><strong>Payment method</strong> means how you paid: Bank transfer, Card, UPI, Cash, or Wallet. <strong>Payment account / app</strong> means the specific account, card, or app used. For example: Bank transfer → Example Bank savings; Card → Example credit card; UPI → Example UPI app. Cash needs no account or app. Bank/card details are optional: save the last four digits and card type, plus a credit card bill generation day. These can prefill Gmail alert setup when you select the account or card. Add, edit, or remove either here. Removing a choice clears its matching payment fields in your sheet; transactions and amounts are kept.</div><div class="cardhead automatic-heading"><h2>Payment methods</h2><div class="reviewactions"><button type="button" class="button" id="addManagePaymentMethod" aria-haspopup="dialog">+ Add payment method</button><button type="button" class="button outline" id="addManagePaymentAccount" aria-haspopup="dialog"' +
           (!namedPaymentMethods().length ? ' disabled' : '') + '>+ Add account / app</button></div></div>' +
           (!namedPaymentMethods().length ? '<p>Add a payment method other than Cash before adding an account or app.</p>' : '') + '<div class="tripgrid" style="margin-top:23px">' +
           paymentMethods()
@@ -5289,7 +5363,7 @@
                     (name) =>
                       '<div class="payment-choice-row"><div class="payment-choice-name"><small>Account / app</small><span>' +
                       esc(name) +
-                      '</span></div>' + manageChoiceActions({ kind: "paymentName", method, name }) + '</div>',
+                      '</span><small>' + esc(paymentAccountSummary(method, name)) + '</small></div>' + manageChoiceActions({ kind: "paymentName", method, name }) + '</div>',
                   )
                   .join("") || (method === "Cash" ? "<p>No payment account / app needed.</p>" : "<p>No accounts or apps added yet.</p>")) +
                 "</div>",

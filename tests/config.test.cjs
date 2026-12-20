@@ -8217,3 +8217,63 @@ test('Automation logs store fixed permission errors and count accepted imports c
   f.api.scanGmailImports({ workspaceRevision: 1 });
   run = f.api.getAutomationLogs().runs[0]; assert.equal(run.pendingReview, 0);
 });
+
+test('Optional payment account details persist leading zeroes and credit billing day in the existing sheet', () => {
+  const f = gmailFixture(), before = f.api.getData({ year: 2026 }).transactions;
+  const result = f.api.managePaymentOption({ workspaceRevision: 1, requestId: 'account_details_add', action: 'add', method: 'Card', name: 'Sample second card',
+    accountDetails: { kind: 'card', cardType: 'credit', last4: '0012', billingDay: '23' } });
+  assert.equal(result.accountDetails.last4, '0012'); assert.equal(result.accountDetails.billingDay, '23');
+  const snapshot = f.api.getData({ year: 2026 });
+  assert.equal(snapshot.paymentAccountDetails.find(record => record.name === 'Sample second card').cardType, 'credit');
+  assert.equal(JSON.stringify(snapshot.transactions), JSON.stringify(before));
+  const sheet = f.book.getSheetByName(f.config.paymentMethodsSheet);
+  assert.deepEqual(Array.from(sheet.getRange(1, 4, 1, 4).getValues()[0]), ['Account kind', 'Card type', 'Last four digits', 'Billing day']);
+  assert.equal(sheet.getRange(3, 6).getValues()[0][0], '0012');
+});
+test('Card details can be edited, cleared, and survive method/account renames without changing Gmail sources', () => {
+  const f = gmailFixture(), sources = JSON.stringify(f.api.gmailSettings_());
+  const edit = { workspaceRevision: 1, requestId: 'account_details_edit', action: 'edit', kind: 'paymentName', method: 'Card', name: 'Sample card', newName: 'Sample card',
+    previousAccountDetails: {}, accountDetails: { kind: 'card', cardType: 'credit', last4: '0123', billingDay: '31' } };
+  f.api.manageChoice(edit);
+  assert.equal(JSON.stringify(f.api.gmailSettings_()), sources);
+  assert.throws(() => f.api.manageChoice({ ...edit, requestId: 'account_details_stale' }), /details changed/);
+  f.api.manageChoice({ ...edit, requestId: 'account_details_debit', previousAccountDetails: edit.accountDetails,
+    accountDetails: { kind: 'card', cardType: 'debit', last4: '0123', billingDay: '' } });
+  f.api.manageChoice({ workspaceRevision: 1, requestId: 'account_details_rename', action: 'edit', kind: 'paymentType', name: 'Card', newName: 'Payment cards' });
+  f.api.manageChoice({ workspaceRevision: 1, requestId: 'account_details_rename_name', action: 'edit', kind: 'paymentName', method: 'Payment cards', name: 'Sample card', newName: 'Sample renamed card' });
+  let saved = f.api.getData({ year: 2026 }).paymentAccountDetails.find(record => record.name === 'Sample renamed card');
+  assert.equal(saved.kind, 'card'); assert.equal(saved.cardType, 'debit'); assert.equal(saved.last4, '0123'); assert.equal(saved.billingDay, '');
+  f.api.manageChoice({ workspaceRevision: 1, requestId: 'account_details_clear', action: 'edit', kind: 'paymentName', method: saved.method, name: saved.name, newName: saved.name,
+    previousAccountDetails: saved, accountDetails: { kind: '', cardType: '', last4: '', billingDay: '' } });
+  saved = f.api.getData({ year: 2026 }).paymentAccountDetails.find(record => record.name === saved.name);
+  assert.equal(saved.kind, ''); assert.equal(saved.last4, '');
+});
+test('Invalid optional account details reject before retry markers and corrected retries save', () => {
+  const f = gmailFixture(), input = { workspaceRevision: 1, requestId: 'account_details_corrected', action: 'add', method: 'Bank transfer', name: 'Sample savings',
+    accountDetails: { kind: 'bank', last4: '12345678' } };
+  assert.throws(() => f.api.managePaymentOption(input), /last four/);
+  f.api.managePaymentOption({ ...input, accountDetails: { kind: 'bank', last4: '0001' } });
+  assert.equal(f.api.getData({ year: 2026 }).paymentAccountDetails.find(record => record.name === input.name).last4, '0001');
+  for (const details of [null, [], { kind: 'wrong' }, { kind: 'bank', cardType: 'credit' }, { kind: 'card', last4: '=1+2' },
+    { kind: 'card', cardType: 'credit', billingDay: '32' }, { kind: 'card', cardType: 'credit', billingDay: '0' },
+    { kind: 'card', cardType: 'debit', billingDay: '23' }, { kind: 'card', cardType: 'credit', billingDay: '1.5' }])
+    assert.throws(() => f.api.managePaymentOption({ ...input, requestId: 'account_invalid_' + Math.random().toString(36).slice(2), name: 'Sample new account', accountDetails: details }), /valid|four|billing/);
+});
+test('Legacy account saves remain valid, do not erase details, and removal deletes metadata too', () => {
+  const f = gmailFixture();
+  f.api.managePaymentOption({ workspaceRevision: 1, requestId: 'account_legacy_add', action: 'add', method: 'UPI', name: 'Sample app' });
+  f.api.manageChoice({ workspaceRevision: 1, requestId: 'account_legacy_edit', action: 'edit', kind: 'paymentName', method: 'Card', name: 'Sample card', newName: 'Sample card', accountDetails: { kind: 'card', last4: '0002' } });
+  f.api.managePaymentOption({ workspaceRevision: 1, requestId: 'account_legacy_readd', action: 'add', method: 'Card', name: 'Sample card' });
+  assert.equal(f.api.getData({ year: 2026 }).paymentAccountDetails.find(record => record.name === 'Sample card').last4, '0002');
+  f.api.manageChoice({ workspaceRevision: 1, requestId: 'account_legacy_remove', action: 'remove', kind: 'paymentName', method: 'Card', name: 'Sample card', confirmed: true });
+  assert.ok(!f.api.getData({ year: 2026 }).paymentAccountDetails.some(record => record.name === 'Sample card'));
+});
+test('Optional metadata refuses to overwrite unrelated payment sheet columns', () => {
+  for (const header of ['Private custom field', '']) {
+    const f = gmailFixture(), sheet = f.book.getSheetByName(f.config.paymentMethodsSheet);
+    sheet.getRange(1, 4).setValue(header); sheet.getRange(2, 4).setValue('Sample unrelated data');
+    assert.throws(() => f.api.manageChoice({ workspaceRevision: 1, requestId: 'account_collision_test', action: 'edit', kind: 'paymentName', method: 'Card', name: 'Sample card', newName: 'Sample card', accountDetails: { kind: 'card' } }), /other data/);
+    assert.equal(sheet.getRange(2, 4).getValues()[0][0], 'Sample unrelated data');
+    assert.ok(f.api.getData({ year: 2026 }).paymentOptions.Card.includes('Sample card'));
+  }
+});

@@ -47,6 +47,8 @@ On a phone, open the menu beside the logo to change pages. Tap **Details** on a 
 
 **[Read the everyday-use guide →](SETUP.md#use-kashlo)** — includes custom-calendar checkmarks, payment choices, expense groups, bulk duplicate review, and month completeness.
 
+Optional bank/card details are available in **Manage → Payment methods**: last four digits, card type, and a credit card bill generation day. Saved details can prefill Gmail alert setup. Names alone still work.
+
 ## Optional Gmail imports
 
 Choose your alert sources in **Manage → Gmail imports** to scan your own Gmail around 1 AM. Recognized card/UPI debit alerts are added with an automatic note and sent to Review. Unknown formats or descriptions stay out of totals until corrected. Gmail access is read-only and requires authorization. [Setup and supported formats →](SETUP.md#optional-gmail-transaction-imports)
