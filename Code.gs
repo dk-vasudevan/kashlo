@@ -3271,6 +3271,8 @@ function gmailSnapshot_(book) {
   const pending = gmailRecords_(book).filter(r => ["Issue", "Started"].includes(r.status));
   return { enabled: !!settings.enabled, sources: settings.sources || [], startDate: settings.startDate || "", version: settings.version || 0,
     scheduledTimeZone: settings.timeZone || "", lastRun: state.lastRun || "", error: state.error || "", more: !!state.until,
+    manualScan: state.manual && state.manual.version === settings.version ? { startDate: state.manual.startDate, endDate: state.manual.endDate,
+      more: !!state.manual.until, lastRun: state.manual.lastRun || "" } : null,
     issueCount: pending.length, issues: pending.slice(0, 100).map(r => ({ ...r, issue: r.status === "Started"
       ? "An import may have started. Check the journals before dismissing this issue; it will not be retried automatically." : r.issue })) };
 }
@@ -3399,9 +3401,17 @@ function scheduledGmailImport(event) {
 function scanGmailImports(input) {
   authorize_();
   if (!input || typeof input !== "object" || input.workspaceRevision === undefined) throw new Error("Refresh before scanning Gmail.");
-  return gmailScan_(input.workspaceRevision);
+  if (input.messageId !== undefined && (typeof input.messageId !== "string" || !/^[a-zA-Z0-9_-]{1,200}$/.test(input.messageId)))
+    throw new Error("Choose a failed alert from Review.");
+  const range = input.startDate !== undefined || input.endDate !== undefined;
+  if (range) {
+    dateSerial_(input.startDate); dateSerial_(input.endDate);
+    if (input.endDate < input.startDate) throw new Error("The end date must be on or after the start date.");
+  }
+  if (range && input.messageId) throw new Error("Retry one alert or scan a date range, not both.");
+  return gmailScan_(input.workspaceRevision, input.messageId ? "Retry alert" : range ? "Manual date range" : "Manual", input);
 }
-function gmailScan_(revision, trigger = "Manual") {
+function gmailScan_(revision, trigger = "Manual", input = {}) {
   const lock = LockService.getScriptLock();
   lock.waitLock(FINANCE.limits.writeLockTimeoutMs);
   let run = null, currentEmail = null, reviewIds = null;
@@ -3413,12 +3423,20 @@ function gmailScan_(revision, trigger = "Manual") {
     const book = book_();
     run = startGmailLog_(book, trigger);
     gmailIdentity_();
-    const state = gmailState_(), now = Date.now(), start = Date.parse(settings.startDate + "T00:00:00Z") - 86400000,
-      same = state.version === settings.version, since = Math.max(start, Number(same && state.since || start) - 2 * 86400000),
-      until = same && state.until || now;
+    const state = gmailState_(), retry = input.messageId || "", range = !!input.startDate;
+    const retryRecord = retry ? gmailRecords_(book).find(record => record.id === retry) : null;
+    if (retry && retryRecord?.status !== "Issue") throw new Error("Only failed alerts awaiting details can be retried. Refresh Review.");
+    const progress = range ? state.manual || {} : state, now = Date.now(),
+      startDate = range ? input.startDate : settings.startDate,
+      start = Date.parse(startDate + "T00:00:00Z") - 86400000,
+      same = progress.version === settings.version && (!range || (progress.startDate === input.startDate && progress.endDate === input.endDate)),
+      since = range ? start : Math.max(start, Number(same && progress.since || start) - 2 * 86400000),
+      until = same && progress.until || (range ? Date.parse(input.endDate + "T00:00:00Z") + 2 * 86400000 : now);
+    // Broad UTC query bounds, followed by exact inclusive dates in the workbook time zone.
     const q = "in:anywhere -in:spam -in:trash {" + settings.sources.map(s => "from:" + s.sender).filter((s,i,a) => a.indexOf(s) === i).join(" ") +
-      "} after:" + Math.floor((same && state.until ? state.windowSince : since) / 1000) + " before:" + Math.ceil(until / 1000);
-    const page = Gmail.Users.Messages.list("me", { q, maxResults: 20, ...(same && state.pageToken ? { pageToken: state.pageToken } : {}) });
+      "} after:" + Math.floor((same && progress.until ? progress.windowSince : since) / 1000) + " before:" + Math.ceil(until / 1000);
+    const page = retry ? { messages: [{ id: retry }] } : Gmail.Users.Messages.list("me", { q, maxResults: 20,
+      ...(same && progress.pageToken ? { pageToken: progress.pageToken } : {}) });
     const sheet = automaticStorage_(book, GMAIL_LEDGER_, GMAIL_HEADERS_), records = gmailRecords_(book), known = new Set(records.map(r => r.id)),
       options = paymentOptions_(book), mappings = Object.keys(workspaceConfig_().lookupSheets).flatMap(type => {
         const c = workspaceConfig_().layout.lookup;
@@ -3426,16 +3444,21 @@ function gmailScan_(revision, trigger = "Manual") {
       });
     const receipts = new Map(records.map(record => [record.id, record]));
     reviewIds = new Set(records.filter(record => ["Issue", "Started"].includes(record.status)).map(record => record.id));
-    const transactionKeys = new Set(), c = workspaceConfig_().layout.journal, dates = new Map();
+    const transactionKeys = new Set(), importedIds = new Set(), c = workspaceConfig_().layout.journal, dates = new Map();
     const transactionKey = (type, description, amount, date) => JSON.stringify([type, normalized_(description), Number(amount), date]);
     Object.keys(workspaceConfig_().sheets).forEach(type => {
       const journal = sheet_(book, type);
       journal.getRange(c.firstDataRow, 1, journal.getMaxRows() - c.firstDataRow + 1, journalWidth_()).getValues().forEach(r => {
         if (r[c.description - 1]) transactionKeys.add(transactionKey(type, r[c.description - 1], r[c.amount - 1], dateString_(r[c.date - 1], book.getSpreadsheetTimeZone(), dates)));
         const note = String(r[c.reviewNote - 1] || "");
-        if (note.startsWith("Gmail import:") && r[c.decision - 1] !== "Okay") reviewIds.add(note.slice("Gmail import:".length).trim());
+        if (note.startsWith("Gmail import:")) {
+          const messageId = note.slice("Gmail import:".length).trim();
+          importedIds.add(messageId);
+          if (r[c.decision - 1] !== "Okay") reviewIds.add(messageId);
+        }
       });
     });
+    if (retry && importedIds.has(retry)) throw new Error("This alert already has a journal entry. Check Review; it cannot be imported again.");
     run.more = !!page.nextPageToken;
     for (const message of page.messages || []) {
       run.checked++;
@@ -3444,7 +3467,7 @@ function gmailScan_(revision, trigger = "Manual") {
         run.skipped++; currentEmail.status = "Skipped"; currentEmail.reason = reason;
         run.emails.push(currentEmail); currentEmail = null;
       };
-      if (known.has(message.id)) {
+      if (known.has(message.id) && message.id !== retry) {
         const receipt = receipts.get(message.id);
         currentEmail.receivedAt = receipt?.received || ""; currentEmail.merchant = receipt?.merchant || "";
         skip("Already processed. Its permanent receipt prevents re-import."); continue;
@@ -3453,13 +3476,15 @@ function gmailScan_(revision, trigger = "Manual") {
       currentEmail.stage = "Process";
       currentEmail.receivedAt = new Date(Number(email.internalDate)).toISOString();
       const received = Utilities.formatDate(new Date(Number(email.internalDate)), book.getSpreadsheetTimeZone(), "yyyy-MM-dd");
-      if (received < settings.startDate) { skip("Received before the chosen import start date."); continue; }
+      if (!retry && (received < startDate || (range && received > input.endDate))) {
+        skip(range ? "Received outside the selected date range." : "Received before the chosen import start date."); continue;
+      }
       const parsed = gmailParse_(email), candidates = settings.sources.filter(s => s.sender === parsed.sender &&
         (!parsed.last4 || s.last4 === parsed.last4) && (!parsed.channel || s.channel === parsed.channel));
       currentEmail.merchant = parsed.merchant || "";
-      if (!candidates.length) { skip("Does not match an enabled sender, account suffix and alert type."); continue; }
+      if (!candidates.length && !retry) { skip("Does not match an enabled sender, account suffix and alert type."); continue; }
       const source = candidates.length === 1 ? candidates[0] : null;
-      let issue = parsed.issue || "";
+      let issue = parsed.issue || (!candidates.length ? "Does not match an enabled alert source. Edit the source or correct this alert manually." : "");
       if (!source && !issue) issue = "This alert matches more than one source. Correct it manually.";
       if (source && (!Object.prototype.hasOwnProperty.call(options, source.method) ||
           (source.detail && !options[source.method].includes(source.detail)))) issue = "The selected payment method or account/app was removed. Edit the alert source or choose another one.";
@@ -3470,7 +3495,7 @@ function gmailScan_(revision, trigger = "Manual") {
       if (!match && !issue) issue = "Choose a saved description and category for this merchant.";
       if (match?.type === "income") issue = "This debit needs an expense or investment description. Check the transaction.";
       const record = { id: message.id, status: "Issue", received, source: source?.id || "", merchant: parsed.merchant || "", date: parsed.date || "",
-        amount: parsed.amount || "", currency: parsed.currency || "", issue, description: match?.description || "", type: match?.type || "", row: sheet.getLastRow() + 1 };
+        amount: parsed.amount || "", currency: parsed.currency || "", issue, description: match?.description || "", type: match?.type || "", row: retryRecord?.row || sheet.getLastRow() + 1 };
       let values;
       if (!issue) {
         try {
@@ -3500,9 +3525,13 @@ function gmailScan_(revision, trigger = "Manual") {
       }
       run.emails.push(currentEmail); currentEmail = null;
     }
-    gmailSaveState_({ version: settings.version, since: page.nextPageToken ? state.since || start : until,
-      windowSince: same && state.until ? state.windowSince : since, until: page.nextPageToken ? until : null,
-      pageToken: page.nextPageToken || "", lastRun: new Date().toISOString(), error: "" });
+    if (!retry) {
+      const completed = { version: settings.version, since: page.nextPageToken ? progress.since || start : until,
+        windowSince: same && progress.until ? progress.windowSince : since, until: page.nextPageToken ? until : null,
+        pageToken: page.nextPageToken || "", lastRun: new Date().toISOString(), error: "" };
+      gmailSaveState_(range ? { ...state, manual: { ...completed, startDate: input.startDate, endDate: input.endDate } }
+        : { ...state, ...completed });
+    }
     run.status = "Completed";
     return { ok: true };
   } catch (error) {

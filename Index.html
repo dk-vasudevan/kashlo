@@ -4453,13 +4453,38 @@
           '<form id="gmailSettings" aria-label="Gmail import settings"><div class="formgrid"><div class="field"><label for="gmailStart">Import alerts received from</label><input id="gmailStart" type="date" required value="' + esc(config.startDate || settings()?.defaultDate) + '"></div>' +
           '<div class="form-option"><input type="checkbox" id="gmailEnabled"' + (config.enabled ? ' checked' : '') + '><label for="gmailEnabled">Enable daily imports around 1 AM</label></div></div>' +
           '<p>Uses your profile time zone. Google may run the scan about 15 minutes before or after 1 AM. Saving enabled settings requires Gmail and trigger permissions.</p>' +
-          '<div class="modal-footer"><button class="button" id="saveGmailSettings">Save import settings</button><button type="button" class="button outline" id="scanGmail"' + (!config.enabled ? ' disabled' : '') + '>Scan now</button></div></form>' +
+          '<div class="modal-footer reviewactions"><button class="button" id="saveGmailSettings">Save import settings</button><button type="button" class="button outline" id="scanGmail"' + (!config.enabled ? ' disabled' : '') + '>Scan now</button><button type="button" class="button outline" id="scanGmailDates"' + (!config.enabled ? ' disabled' : '') + '>Scan date range</button></div></form>' +
+          (config.manualScan?.more ? '<p class="notice">Date-range scan has more results: ' + esc(config.manualScan.startDate) + ' to ' + esc(config.manualScan.endDate) + '. Open Scan date range and keep these dates to continue.</p>' : '') +
           (config.scheduledTimeZone ? '<p>Scheduled time zone: ' + esc(config.scheduledTimeZone) + '. Save these settings again after changing your profile time zone.</p>' : '') +
           (config.lastRun ? '<p>Last scan: ' + esc(config.lastRun) + '</p>' : '') +
           (config.more ? '<p class="notice">More alerts are waiting. Scan now to continue, or let the next daily scan continue.</p>' : '') +
           (config.error ? '<p class="notice warning">' + esc(config.error) + '</p>' : '') +
           '<h3>Saved alert sources</h3>' + (config.sources.length ? config.sources.map((source, i) =>
             '<article class="reviewitem"><div><h3>' + esc(source.method + ' · ' + (source.detail || 'ending ' + source.last4)) + '</h3><p>' + esc(source.sender + ' · ending ' + source.last4 + ' · ' + source.channel) + '</p></div><div class="reviewactions"><button class="button outline" data-edit-gmail="' + i + '">Edit source</button><button class="button outline" data-remove-gmail="' + i + '">Remove source</button></div></article>').join('') : '<p>No sources yet. Add a bank alert sender and the last four digits of the account/card.</p>') + '</section>';
+      }
+      function openGmailDateScan() {
+        const config = state.data.gmailImports, previous = config.manualScan;
+        $("#modalContainer").innerHTML = '<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="gmailDateScanTitle"><div class="modal-head"><h2 id="gmailDateScanTitle">Scan Gmail dates</h2><button class="close" aria-label="Close dialog">×</button></div>' +
+          '<p>Choose email received dates. Both dates are included, using your profile time zone. Previously processed alerts are skipped. Failed alerts can be retried from Review.</p>' +
+          '<form id="gmailDateScanForm"><div class="formgrid"><div class="field"><label for="gmailScanFrom">From</label><input id="gmailScanFrom" type="date" required value="' + esc(previous?.startDate || config.startDate || '') + '"></div>' +
+          '<div class="field"><label for="gmailScanTo">To</label><input id="gmailScanTo" type="date" required value="' + esc(previous?.endDate || '') + '"></div></div>' +
+          '<p>Scans up to 20 emails at a time. If more remain, scan the same dates to continue. This does not change daily scan progress.</p>' +
+          '<div class="modal-footer"><button type="button" class="button outline" id="cancelGmailDateScan">Cancel</button><button class="button">Scan selected dates</button></div></form></section></div>';
+        const close = () => closeModal();
+        $(".close").onclick = close; $("#cancelGmailDateScan").onclick = close;
+        const from = $("#gmailScanFrom"), to = $("#gmailScanTo");
+        const validate = () => {
+          to.min = from.value;
+          to.setCustomValidity(from.value && to.value && to.value < from.value ? 'The end date must be on or after the start date.' : '');
+        };
+        from.onchange = validate; to.onchange = validate; validate();
+        $("#gmailDateScanForm").onsubmit = event => {
+          event.preventDefault(); validate();
+          if (!event.target.reportValidity()) return;
+          return queueChange('scanGmailImports', { startDate: from.value, endDate: to.value, requestId: id() }, 'Scan Gmail date range',
+            { summary: from.value + ' to ' + to.value + ' · Previously processed emails are skipped.' });
+        };
+        from.focus();
       }
       function gmailSettingsPayload() {
         const config = state.data?.gmailImports || { sources: [], version: 0 };
@@ -4523,7 +4548,7 @@
         return '<section class="card" aria-label="Gmail import issues" style="margin-bottom:23px"><h2>Gmail alerts needing attention</h2><p>These alerts are not included in totals. Issues from all years appear here. Correct an alert to add it, or dismiss it to keep it out.</p>' +
           config.issues.map((issue, index) => '<article class="reviewitem"><div><h3>' + esc(issue.merchant || 'Unrecognized alert') + '</h3><p>' + esc([issue.date, issue.amount ? issue.currency + ' ' + issue.amount : '', issue.issue].filter(Boolean).join(' · ')) +
             '</p><a href="https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(issue.id) + '" target="_blank" rel="noopener">Open original email ↗</a></div><div class="reviewactions">' +
-            (issue.status === 'Issue' ? '<button class="button light" data-correct-gmail="' + index + '">Edit &amp; add</button>' : '') + '<button class="button outline" data-dismiss-gmail="' + index + '">Dismiss alert</button></div></article>').join('') +
+            (issue.status === 'Issue' ? '<button class="button outline" data-retry-gmail="' + index + '">Retry email</button><button class="button light" data-correct-gmail="' + index + '">Edit &amp; add</button>' : '') + '<button class="button outline" data-dismiss-gmail="' + index + '">Dismiss alert</button></div></article>').join('') +
           (config.issueCount > config.issues.length ? '<p>Showing the first 100 issues. Resolve these to see the remaining alerts.</p>' : '') + '</section>';
       }
 
@@ -5755,6 +5780,7 @@
             if (payload.enabled && !(await checkGmailPermissions())) { button.disabled = false; return; }
             return queueChange('saveGmailImports', payload, 'Save Gmail import settings', { close: false });
           };
+          $("#scanGmailDates").onclick = openGmailDateScan;
           $("#scanGmail").onclick = () => {
             $("#scanGmail").disabled = true;
             return queueChange('scanGmailImports', { requestId: id() }, 'Scan Gmail alerts', { close: false, summary: 'Continue from saved scan progress; previously processed emails are skipped.' });
@@ -5768,6 +5794,13 @@
             };
           });
         }
+        document.querySelectorAll('[data-retry-gmail]').forEach(button => {
+          button.onclick = () => {
+            button.disabled = true;
+            return queueChange('scanGmailImports', { messageId: state.data.gmailImports.issues[Number(button.dataset.retryGmail)].id, requestId: id() },
+              'Retry Gmail alert', { close: false, summary: 'Re-read this failed email. Imported or uncertain entries are never replayed.' });
+          };
+        });
         document.querySelectorAll('[data-correct-gmail]').forEach(button => {
           button.onclick = () => openEntry(null, null, state.data.gmailImports.issues[Number(button.dataset.correctGmail)]);
         });

@@ -1802,3 +1802,52 @@ test('Failed Gmail scans warn about partial results and continue without transac
   const scans = await page.evaluate(() => __calls.filter(call => call.method === 'scanGmailImports'));
   expect(scans[0].args).toEqual(scans[1].args);
 });
+
+test('Manual Gmail date scan validates dates and submits an inclusive range', async ({ page }) => {
+  await page.evaluate(({ start }) => {
+    __snapshot.gmailImports = { enabled: true, version: 1, startDate: start, sources: [], issues: [], issueCount: 0 };
+    state.data.gmailImports = structuredClone(__snapshot.gmailImports);
+  }, { start: date(1) });
+  await navigate(page, 'payments'); await page.locator('[data-manage="gmail"]').click();
+  await page.locator('#scanGmailDates').click();
+  await expect(page.getByRole('dialog', { name: 'Scan Gmail dates' })).toBeVisible();
+  await page.locator('#gmailScanFrom').fill(date(15));
+  await page.locator('#gmailScanTo').fill(date(14));
+  await page.getByRole('button', { name: 'Scan selected dates' }).click();
+  expect(await page.evaluate(() => __calls.filter(c => c.method === 'scanGmailImports').length)).toBe(0);
+  await page.locator('#gmailScanTo').fill(date(21));
+  await page.getByRole('button', { name: 'Scan selected dates' }).click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'scanGmailImports').length)).toBe(1);
+  const call = await page.evaluate(() => __calls.find(c => c.method === 'scanGmailImports'));
+  expect(call.args).toMatchObject({ startDate: date(15), endDate: date(21) });
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
+});
+test('Review retries failed Gmail alerts but never offers retry for uncertain writes', async ({ page }) => {
+  await page.evaluate(() => {
+    __snapshot.gmailImports = { enabled: true, sources: [], issueCount: 2, issues: [
+      { id: 'fictionalmail01', status: 'Issue', issue: 'The email body could not be decoded.' },
+      { id: 'fictionalmail02', status: 'Started', issue: 'An import may have started.' }
+    ] };
+    state.data.gmailImports = structuredClone(__snapshot.gmailImports);
+  });
+  await navigate(page, 'review');
+  await expect(page.getByRole('button', { name: 'Retry email', exact: true })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Retry email', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'scanGmailImports').length)).toBe(1);
+  const call = await page.evaluate(() => __calls.find(c => c.method === 'scanGmailImports'));
+  expect(call.args.messageId).toBe('fictionalmail01');
+  expect(call.args.startDate).toBeUndefined();
+});
+test('Date-range scan continuation retains its range and cancellation makes no request', async ({ page }) => {
+  await page.evaluate(({ start, end }) => {
+    state.data.gmailImports = { enabled: true, sources: [], issueCount: 0, issues: [], manualScan: { startDate: start, endDate: end, more: true } };
+  }, { start: date(2), end: date(20) });
+  await navigate(page, 'payments'); await page.locator('[data-manage="gmail"]').click();
+  await expect(page.locator('#content')).toContainText('Date-range scan has more results');
+  await page.locator('#scanGmailDates').click();
+  await expect(page.locator('#gmailScanFrom')).toHaveValue(date(2));
+  await expect(page.locator('#gmailScanTo')).toHaveValue(date(20));
+  await page.locator('#cancelGmailDateScan').click();
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
+  expect(await page.evaluate(() => __calls.filter(c => c.method === 'scanGmailImports').length)).toBe(0);
+});

@@ -8358,3 +8358,116 @@ test('Gmail authenticates the sender before decoding and retains unreadable-body
   assert.match(f.api.gmailRecords_(f.book)[0].issue, /could not be decoded/);
   assert.equal(f.api.gmailRecords_(f.book)[0].source, '');
 });
+
+test('Retry re-reads one Issue receipt in place and never replays imported or ignored alerts', () => {
+  const f = gmailFixture();
+  f.messages[0].payload.body.data = '%%%invalid%%%';
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const before = JSON.stringify(f.api.gmailState_()), calls = f.calls.length;
+  assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Issue');
+  f.messages[0] = gmailAlert(fictionalCardAlert);
+  f.api.scanGmailImports({ workspaceRevision: 1, messageId: 'fictionalmail01' });
+  assert.equal(f.calls.length, calls); // A retry fetches one message, never searches the mailbox.
+  assert.equal(JSON.stringify(f.api.gmailState_()), before);
+  assert.equal(f.api.gmailRecords_(f.book).length, 1);
+  assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Imported');
+  const count = f.api.getData({ year: 2026 }).transactions.length;
+  assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1, messageId: 'fictionalmail01' }), /Only failed alerts/);
+  assert.equal(f.api.getData({ year: 2026 }).transactions.length, count);
+  for (const status of ['Started', 'Ignored']) {
+    f.book.getSheetByName('Gmail Imports').getRange(2, 2).setValue(status);
+    assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1, messageId: 'fictionalmail01' }), /Only failed alerts/);
+  }
+  // Even an inconsistent Issue receipt cannot bypass an existing journal marker.
+  f.book.getSheetByName('Gmail Imports').getRange(2, 2).setValue('Issue');
+  assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1, messageId: 'fictionalmail01' }), /already has a journal entry/);
+  assert.equal(f.api.getData({ year: 2026 }).transactions.length, count);
+});
+test('Retry refreshes unresolved details without creating a second receipt or transaction', () => {
+  const f = gmailFixture();
+  f.messages[0] = gmailAlert(fictionalCardAlert.replace('Sample appliance', 'Unmapped merchant'));
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  f.api.scanGmailImports({ workspaceRevision: 1, messageId: 'fictionalmail01' });
+  const records = f.api.gmailRecords_(f.book);
+  assert.equal(records.length, 1); assert.equal(records[0].status, 'Issue');
+  assert.equal(records[0].merchant, 'Unmapped merchant'); assert.equal(records[0].amount, 125.5);
+  assert.match(records[0].issue, /Choose a saved description/);
+  assert.equal(f.api.gmailSnapshot_(f.book).issueCount, 1);
+  assert.equal(f.api.getData({ year: 2026 }).transactions.length, 1);
+});
+test('Manual scan dates are inclusive in the workbook zone and do not move the daily checkpoint', () => {
+  const f = gmailFixture();
+  const state = { version: 1, since: Date.UTC(2026, 11, 1), until: Date.UTC(2026, 11, 2), windowSince: Date.UTC(2026, 10, 29), pageToken: 'daily-page' };
+  f.api.gmailSaveState_(state);
+  f.messages.splice(0, 1, ...[
+    ['before', Date.UTC(2026, 10, 17, 18, 29, 59)],
+    ['start', Date.UTC(2026, 10, 17, 18, 30)],
+    ['end', Date.UTC(2026, 10, 18, 18, 29, 59)],
+    ['after', Date.UTC(2026, 10, 18, 18, 30)]
+  ].map(([id, time]) => gmailAlert(fictionalCardAlert.replace('Sample appliance', 'Unmapped merchant'), { id, internalDate: String(time) })));
+  f.api.scanGmailImports({ workspaceRevision: 1, startDate: '2026-11-18', endDate: '2026-11-18' });
+  assert.deepEqual(Array.from(f.api.gmailRecords_(f.book), r => r.id), ['start', 'end']);
+  assert.equal(f.calls[0].pageToken, undefined);
+  assert.equal(f.api.gmailState_().pageToken, 'daily-page');
+  assert.equal(f.api.gmailState_().since, state.since);
+  assert.equal(f.api.gmailState_().until, state.until);
+  assert.equal(f.api.gmailState_().manual.startDate, '2026-11-18');
+  assert.equal(f.api.gmailState_().manual.until, null);
+});
+test('Manual scans resume their own pages, survive failures and skip permanent receipts', () => {
+  const f = gmailFixture(); let pages = 0;
+  f.api.Gmail.Users.Messages.list = (_, args) => {
+    f.calls.push(args); pages++;
+    if (pages === 1) return { messages: [{ id: f.messages[0].id }], nextPageToken: 'manual-page' };
+    if (pages === 2) throw new Error('Temporary service unavailable');
+    return { messages: [{ id: f.messages[0].id }] };
+  };
+  const input = { workspaceRevision: 1, startDate: '2026-11-01', endDate: '2026-11-30' };
+  f.api.scanGmailImports(input);
+  const state = JSON.stringify(f.api.gmailState_());
+  assert.equal(f.api.gmailState_().manual.pageToken, 'manual-page');
+  assert.equal(f.api.gmailSnapshot_(f.book).manualScan.more, true);
+  assert.equal(f.api.gmailSnapshot_(f.book).manualScan.pageToken, undefined);
+  assert.throws(() => f.api.scanGmailImports(input), /unavailable/);
+  assert.equal(JSON.stringify(f.api.gmailState_()), state);
+  f.api.scanGmailImports(input);
+  assert.equal(f.calls[1].pageToken, 'manual-page');
+  assert.equal(f.calls[2].pageToken, 'manual-page');
+  assert.equal(f.calls[0].q, f.calls[2].q);
+  assert.equal(f.api.gmailRecords_(f.book).length, 1);
+  assert.equal(f.api.gmailState_().manual.until, null);
+});
+test('Gmail rejects invalid ranges and conflicting retry inputs before accessing Gmail', () => {
+  const f = gmailFixture();
+  for (const extra of [{ startDate: '2026-02-30', endDate: '2026-03-01' },
+    { startDate: '2026-11-20', endDate: '2026-11-01' }, { startDate: '2026-11-01' },
+    { startDate: '2026-11-01', endDate: '2026-11-02', messageId: 'fictionalmail01' }, { messageId: {} }])
+    assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1, ...extra }));
+  assert.equal(f.calls.length, 0); assert.equal(f.book.getSheetByName('Gmail Imports'), null);
+});
+test('Manual backfills can precede the daily start date and daily scans retain manual progress', () => {
+  const f = gmailFixture(), workspace = JSON.parse(f.properties['kashlo:workspace:v1']);
+  workspace.gmailImports.startDate = '2026-12-01';
+  f.properties['kashlo:workspace:v1'] = JSON.stringify(workspace);
+  f.api.Gmail.Users.Messages.list = (_, args) => {
+    f.calls.push(args);
+    return { messages: [{ id: f.messages[0].id }], nextPageToken: 'range-next' };
+  };
+  f.api.scanGmailImports({ workspaceRevision: 1, startDate: '2026-11-01', endDate: '2026-11-30' });
+  assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Imported');
+  const manual = JSON.stringify(f.api.gmailState_().manual);
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.calls[1].pageToken, undefined);
+  assert.equal(JSON.stringify(f.api.gmailState_().manual), manual);
+});
+test('Failed retry preserves the Issue receipt and stale-workspace retries do not access Gmail', () => {
+  const f = gmailFixture(); f.messages[0].payload.body.data = '%%%invalid%%%';
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const before = JSON.stringify(f.api.gmailRecords_(f.book));
+  let gets = 0;
+  f.api.Gmail.Users.Messages.get = () => { gets++; throw new Error('Temporary service unavailable'); };
+  assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 99, messageId: 'fictionalmail01' }), /Workspace settings changed/);
+  assert.equal(gets, 0);
+  assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1, messageId: 'fictionalmail01' }), /unavailable/);
+  assert.equal(JSON.stringify(f.api.gmailRecords_(f.book)), before);
+});
