@@ -8292,6 +8292,20 @@ test('Gmail normalizes unpadded, padded and folded base64url bodies with a stric
   const email = gmailAlert(fictionalCardAlert);
   assert.equal(f.api.gmailParse_(email).amount, 125.5);
 });
+test('Gmail accepts Advanced Service byte bodies without decoding them twice', () => {
+  const f = gmailFixture();
+  f.api.Utilities.base64DecodeWebSafe = () => { throw new Error('Byte bodies must not be decoded again'); };
+  for (const text of ['Sample alert', 'Amount \u20b9125.50', fictionalCardAlert]) {
+    const bytes = Array.from(Buffer.from(text));
+    assert.equal(f.api.gmailDecodeBody_(bytes), text);
+    assert.equal(f.api.gmailDecodeBody_(bytes.map(byte => byte > 127 ? byte - 256 : byte)), text);
+  }
+  const email = gmailAlert(fictionalCardAlert);
+  email.payload.body.data = Array.from(Buffer.from(fictionalCardAlert));
+  assert.equal(f.api.gmailParse_(email).amount, 125.5);
+  for (const bytes of [[256], [-129], [1.5], ['65'], [null]])
+    assert.throws(() => f.api.gmailDecodeBody_(bytes), /could not be decoded/);
+});
 test('Unreadable Gmail bodies become Review issues while later alerts import once', () => {
   const f = gmailFixture(), bad = gmailAlert(''); bad.payload.body.data = '%%%malformed%%%';
   f.messages[0] = bad;

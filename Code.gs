@@ -3531,9 +3531,13 @@ function gmailScan_(revision, trigger = "Manual") {
 function gmailHeader_(email, name) {
   return (email.payload?.headers || []).filter(h => h.name.toLowerCase() === name.toLowerCase()).map(h => h.value).join("\n");
 }
-// Gmail uses base64url MIME bodies; normalize optional padding before Apps Script decoding.
+// Advanced Gmail can return decoded bytes; REST responses use base64url MIME bodies.
 function gmailDecodeBody_(data) {
   const unreadable = () => Object.assign(new Error("Email body could not be decoded."), { gmailBodyUnreadable: true });
+  if (Array.isArray(data)) {
+    if (!data.every(byte => Number.isInteger(byte) && byte >= -128 && byte <= 255)) throw unreadable();
+    return Utilities.newBlob(data.map(byte => byte > 127 ? byte - 256 : byte)).getDataAsString("UTF-8");
+  }
   if (typeof data !== "string") throw unreadable();
   const encoded = data.replace(/[ \t\r\n]/g, ""), raw = encoded.replace(/=+$/, ""),
     padded = raw + "=".repeat((4 - raw.length % 4) % 4);
