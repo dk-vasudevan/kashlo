@@ -1546,7 +1546,7 @@ function addTransaction(input) {
     ({ book, sheet, values, gmail }) => {
       if (gmail) gmailMark_(gmail.sheet, gmail.record, "Started");
       const result = appendTransaction_(book, sheet, values, input.type);
-      if (gmail) gmailFinish_(book, gmail.sheet, gmail.record, result);
+      if (gmail) gmailFinish_(book, gmail.sheet, gmail.record, result, true);
       return result;
     },
     () => {
@@ -1709,6 +1709,11 @@ function checkedTransaction_(book, input) {
   return { sheet, row, values };
 }
 
+// A manual edit completes the automatic-entry review; other validation issues remain visible.
+function reviewDecisionAfterEdit_(values) {
+  return /^(?:Gmail import:|Automatic entry:)/.test(String(values[workspaceConfig_().layout.journal.reviewNote - 1] || "")) ? "Okay" : "Pending";
+}
+
 // Same-journal corrections stay in place. Expense/investment moves append the
 // validated destination before removing the source, under the same write receipt.
 function updateTransaction(input) {
@@ -1723,7 +1728,7 @@ function updateTransaction(input) {
     if (moving) {
       const destination = sheet_(book, input.type);
       const result = appendTransaction_(book, destination, values, input.type);
-      literal_(destination.getRange(result.row, c.decision), "Pending");
+      literal_(destination.getRange(result.row, c.decision), reviewDecisionAfterEdit_(current.values));
       literal_(destination.getRange(result.row, c.reviewNote), current.values[c.reviewNote - 1] || "");
       // Never remove the source until the complete destination is persisted.
       // A failed/uncertain move retains a started receipt and cannot replay.
@@ -1733,7 +1738,7 @@ function updateTransaction(input) {
     }
     writeTransaction_(current.sheet, current.row, values, input.type);
     if (input.type === "expense" && normalized_(values.trip) !== normalized_(current.values[c.trip - 1])) activateExpenseGroup_(book, values.trip);
-    literal_(current.sheet.getRange(current.row, c.decision), "Pending");
+    literal_(current.sheet.getRange(current.row, c.decision), reviewDecisionAfterEdit_(current.values));
     return { ok: true, type: input.type, row: current.row };
   }, () => {
     const book = book_();
@@ -1802,7 +1807,7 @@ function updateTransactions(input) {
     const journals = new Map();
     plan.forEach(({ current, patch }) => {
       if (!journals.has(current.sheet)) journals.set(current.sheet, []);
-      journals.get(current.sheet).push({ row: current.row, patch });
+      journals.get(current.sheet).push({ row: current.row, patch, decision: reviewDecisionAfterEdit_(current.values) });
     });
     journals.forEach((entries, sheet) => {
       // Freeze/replace categories before descriptions so a later write failure cannot
@@ -1822,7 +1827,10 @@ function updateTransactions(input) {
             [SpreadsheetApp.newRichTextValue().setText(String(value)).build()]));
         });
       });
-      writeReviewDecisions_(sheet, entries.map(entry => entry.row), "Pending");
+      ["Pending", "Okay"].forEach(decision => {
+        const rows = entries.filter(entry => entry.decision === decision).map(entry => entry.row);
+        if (rows.length) writeReviewDecisions_(sheet, rows, decision);
+      });
     });
     const assigned = new Set(plan.filter(({ current, patch }) => patch.trip && normalized_(patch.trip) !== normalized_(current.values[c.trip - 1])).map(({ patch }) => patch.trip));
     if (assigned.size) { const book = book_(); assigned.forEach(name => activateExpenseGroup_(book, name)); }
@@ -3290,8 +3298,9 @@ function gmailMark_(sheet, record, status) {
   SpreadsheetApp.flush();
   record.status = status;
 }
-function gmailFinish_(book, sheet, record, result) {
+function gmailFinish_(book, sheet, record, result, reviewed = false) {
   literal_(sheet_(book, result.type).getRange(result.row, workspaceConfig_().layout.journal.reviewNote), "Gmail import: " + record.id);
+  if (reviewed) literal_(sheet_(book, result.type).getRange(result.row, workspaceConfig_().layout.journal.decision), "Okay");
   SpreadsheetApp.flush();
   gmailMark_(sheet, record, "Imported");
 }

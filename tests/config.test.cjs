@@ -8490,3 +8490,61 @@ test('Gmail Review normalizes spreadsheet dates, serials and ISO text for correc
     assert.equal(f.api.gmailSnapshot_(f.book).issues[0].date, '');
   }
 });
+
+test('Manually completing a Gmail issue accepts it once while preserving permanent import protection', () => {
+  const f = gmailFixture();
+  f.messages[0] = gmailAlert(fictionalCardAlert.replace('Sample appliance', 'Unmapped merchant'));
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const input = { requestId: 'gmail_manual_accept', workspaceRevision: 1, gmailMessageId: 'fictionalmail01',
+    type: 'expense', description: 'Sample appliance', category: 'Food', amount: 125.5, date: '2026-11-18', notes: '' };
+  const result = f.api.addTransaction(input);
+  f.api.addTransaction(input);
+  let entry = f.api.getData({ year: 2026 }).transactions.find(t => t.type === result.type && t.row === result.row);
+  assert.equal(entry.decision, 'Okay');
+  assert.ok(!entry.issues.includes('Gmail import awaiting review'));
+  assert.ok(entry.reviewNote.startsWith('Gmail import:'));
+  assert.equal(f.api.gmailSnapshot_(f.book).issueCount, 0);
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.api.gmailRecords_(f.book).length, 1);
+  assert.equal(f.api.getData({ year: 2026 }).transactions.filter(t => t.reviewNote.startsWith('Gmail import:')).length, 1);
+});
+test('Editing Gmail and scheduled entries completes their review, including cross-journal moves', () => {
+  for (const marker of ['Gmail import: fictionalmail01', 'Automatic entry: Sample schedule']) {
+    for (const move of [false, true]) {
+      const f = gmailFixture(), c = f.config.layout.journal;
+      f.api.scanGmailImports({ workspaceRevision: 1 });
+      let entry = f.api.getData({ year: 2026 }).transactions.find(t => t.reviewNote.startsWith('Gmail import:'));
+      assert.ok(entry.issues.includes('Gmail import awaiting review')); // Untouched imports still require review.
+      f.sheets[f.resolve(f.config.sheets.expense)].getRange(entry.row, c.reviewNote).setValue(marker);
+      entry = f.api.getData({ year: 2026 }).transactions.find(t => t.row === entry.row && t.type === 'expense');
+      const result = f.api.updateTransaction({ ...entry, sourceType: 'expense', type: move ? 'investment' : 'expense',
+        description: move ? 'Sample fund' : entry.description, category: move ? 'Investments' : entry.category,
+        notes: 'Manually checked', requestId: 'manual_automatic_edit', workspaceRevision: 1 });
+      const updated = f.api.getData({ year: 2026 }).transactions.find(t => t.type === result.type && t.row === result.row);
+      assert.equal(updated.decision, 'Okay');
+      assert.equal(updated.reviewNote, marker);
+      assert.ok(!updated.issues.some(issue => /awaiting review/.test(issue)));
+    }
+  }
+});
+test('Bulk edits accept automatic entries only and keep remaining missing fields in Review', () => {
+  const f = gmailFixture(), c = f.config.layout.journal;
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  let entries = f.api.getData({ year: 2026 }).transactions;
+  f.api.updateTransactions({ entries: entries.map(({ type, row, fingerprint }) => ({ type, row, fingerprint })),
+    changes: { notes: 'Checked manually' }, confirmed: true, requestId: 'bulk_automatic_accept', workspaceRevision: 1 });
+  entries = f.api.getData({ year: 2026 }).transactions;
+  const imported = entries.find(t => t.reviewNote.startsWith('Gmail import:'));
+  assert.equal(imported.decision, 'Okay');
+  assert.equal(entries.find(t => !t.reviewNote.startsWith('Gmail import:')).decision, 'Pending');
+  assert.ok(!imported.issues.includes('Gmail import awaiting review'));
+  const sheet = f.sheets[f.resolve(f.config.sheets.expense)];
+  sheet.getRange(imported.row, c.category).setValue('');
+  sheet.getRange(imported.row, c.reviewNote).setValue('Automatic entry: Sample schedule');
+  const current = f.api.getData({ year: 2026 }).transactions.find(t => t.row === imported.row && t.type === 'expense');
+  f.api.updateTransactions({ entries: [{ type: current.type, row: current.row, fingerprint: current.fingerprint }],
+    changes: { notes: 'Checked but category still missing' }, confirmed: true, requestId: 'bulk_missing_stays', workspaceRevision: 1 });
+  const missing = f.api.getData({ year: 2026 }).transactions.find(t => t.row === current.row && t.type === 'expense');
+  assert.ok(missing.issues.includes('Missing category'));
+  assert.ok(!missing.issues.includes('Automatic entry awaiting review'));
+});
