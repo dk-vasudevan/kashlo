@@ -2454,7 +2454,7 @@
           ></select></div>
         </div>
         <!-- Announce a short result summary instead of reading the whole workspace. -->
-        <section id="content" class="view"></section>
+        <section id="content"></section>
         <p id="viewStatus" class="visually-hidden" role="status" aria-atomic="true"></p>
         <footer class="footer">
           <span id="syncTime">Waiting for connection to Google Sheets</span
@@ -2684,13 +2684,6 @@
       document.addEventListener("blur", event => syncFieldError(event.target, false, true), true);
       document.addEventListener("change", event => syncFieldError(event.target, false, true), true);
       document.addEventListener("input", event => syncFieldError(event.target), true);
-      function animateView() {
-        const content = $("#content");
-        content.getAnimations?.().forEach(animation => animation.cancel());
-        if (!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
-          content.animate?.([{ opacity: 0.4, transform: "translateY(7px)" },
-            { opacity: 1, transform: "none" }], { duration: 300, easing: "ease" });
-      }
       function announceView() {
         const count = $("#filteredTransactionCount")?.textContent;
         announce(state.view === "transactions" && loaded()
@@ -5692,8 +5685,7 @@
           .forEach((button) => (button.disabled = state.setupRequired));
         const flagged = state.view === "review" ? reviewRows() : [];
         $("#content").innerHTML = viewContent(flagged);
-        // The animation API restarts the entrance without forcing synchronous layout.
-        animateView();
+        // Keep the interactive panel static; decorative motion must not wrap every control.
         bindContent(flagged);
       }
       // Attach navigation, filtering, trip, review, and status handlers to the freshly rendered content.

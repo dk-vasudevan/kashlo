@@ -420,17 +420,40 @@ test('native dialogs work inside an Apps Script-style sandboxed iframe', async (
   await expect(app.locator('#newButton')).toBeFocused();
 });
 
-test('entrance animations restart without stacking and respect reduced motion', async ({ page }) => {
+test('dashboard and Manage controls stay interactive through repeated iframe renders without panel motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const timings = await page.evaluate(() => {
-    animateView(); animateView();
-    return document.querySelector('#content').getAnimations().map(animation => animation.effect.getTiming().duration);
-  });
-  expect(timings).toEqual([300]);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  expect(await page.evaluate(() => {
-    animateView(); return document.querySelector('#content').getAnimations().length;
-  })).toBe(0);
+  await page.goto('about:blank');
+  await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}iframe{display:block;width:100vw;height:100dvh;border:0}</style><iframe title="Kashlo test app" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups" src="http://kashlo.test/"></iframe>');
+  const app = page.frameLocator('iframe');
+  await expect(app.locator('#connectionLabel')).toHaveText('Connected to Google Sheets');
+  const navigateFrame = async view => {
+    if (await app.locator('#mobileMenuButton').isVisible()) await app.locator('#mobileMenuButton').click();
+    await app.locator('[data-view="' + view + '"]').click();
+  };
+  for (let cycle = 0; cycle < 3; cycle++) {
+    await navigateFrame('dashboards');
+    for (const view of ['spending', 'cashflow', 'groups']) {
+      const button = app.locator('[data-dashboard="' + view + '"]');
+      await button.click();
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
+      await button.focus();
+      await expect(button).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
+      expect(await app.locator('#content').evaluate(node => ({ transform: getComputedStyle(node).transform,
+        opacity: getComputedStyle(node).opacity, animations: node.getAnimations().length, inert: node.inert })))
+        .toEqual({ transform: 'none', opacity: '1', animations: 0, inert: false });
+    }
+    await app.locator('#newButton').click();
+    await app.locator('#cancelEntry').click();
+    await navigateFrame('payments');
+    await app.locator('#lookupSearch').click();
+    await expect(app.locator('#lookupSearch')).toBeFocused();
+    await app.locator('#lookupSearch').fill('meal');
+    await app.getByRole('button', { name: 'Edit Sample meal', exact: true }).click();
+    await app.locator('#cancelManageChoice').click();
+    await expect(app.locator('dialog:modal')).toHaveCount(0);
+  }
 });
 
 test('multiple new transactions save in order while the next draft stays editable', async ({ page }) => {
