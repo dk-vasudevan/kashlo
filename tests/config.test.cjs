@@ -7792,7 +7792,10 @@ function gmailAlert(text, overrides = {}) {
 const fictionalCardAlert = 'Dear Customer,\nTransaction Amount: INR 125.50\nMerchant Name: Sample appliance\nExample Credit Card No. XX4321\nDate & Time: 18-11-2026, 11:00:00 IST\nAvailable Limit: INR 99999.00\nTotal Credit Limit: INR 100000.00';
 function gmailFixture() {
   const f = fixture(), api = f.rawContext, source = { id: 'fictional-source', sender: 'alerts@example.test', last4: '4321', channel: 'card', method: 'Card', detail: 'Sample card' };
-  api.Utilities.base64DecodeWebSafe = data => Buffer.from(data, 'base64url');
+  api.Utilities.base64DecodeWebSafe = data => {
+    if (typeof data !== 'string' || data.length % 4 || !/^[A-Za-z0-9_-]*={0,2}$/.test(data)) throw new Error('Could not decode string.');
+    return Buffer.from(data, 'base64url');
+  };
   api.Utilities.newBlob = bytes => ({ getDataAsString: () => Buffer.from(bytes).toString('utf8') });
   let gmailUuid = 0;
   api.Utilities.getUuid = () => 'fictional-id-' + ++gmailUuid;
@@ -8276,4 +8279,68 @@ test('Optional metadata refuses to overwrite unrelated payment sheet columns', (
     assert.equal(sheet.getRange(2, 4).getValues()[0][0], 'Sample unrelated data');
     assert.ok(f.api.getData({ year: 2026 }).paymentOptions.Card.includes('Sample card'));
   }
+});
+
+test('Gmail normalizes unpadded, padded and folded base64url bodies with a strict decoder', () => {
+  const f = gmailFixture();
+  for (const text of ['a', 'ab', 'abc', '\uffff', 'Sample alert body']) {
+    const encoded = Buffer.from(text).toString('base64url');
+    assert.equal(f.api.gmailDecodeBody_(encoded), text);
+    assert.equal(f.api.gmailDecodeBody_(encoded + '='.repeat((4 - encoded.length % 4) % 4)), text);
+    assert.equal(f.api.gmailDecodeBody_(encoded.slice(0, 1) + '\r\n ' + encoded.slice(1)), text);
+  }
+  const email = gmailAlert(fictionalCardAlert);
+  assert.equal(f.api.gmailParse_(email).amount, 125.5);
+});
+test('Unreadable Gmail bodies become Review issues while later alerts import once', () => {
+  const f = gmailFixture(), bad = gmailAlert(''); bad.payload.body.data = '%%%malformed%%%';
+  f.messages[0] = bad;
+  f.messages.push(gmailAlert(fictionalCardAlert, { id: 'fictionalmail02' }));
+  assert.equal(f.api.scanGmailImports({ workspaceRevision: 1 }).ok, true);
+  const records = f.api.gmailRecords_(f.book);
+  assert.equal(records[0].status, 'Issue'); assert.match(records[0].issue, /could not be decoded/);
+  assert.equal(records[0].amount, ''); assert.equal(records[0].description, '');
+  assert.equal(records[1].status, 'Imported');
+  const run = f.api.getAutomationLogs().runs[0];
+  assert.equal(run.status, 'Completed'); assert.equal(run.issues, 1); assert.equal(run.added, 1); assert.equal(run.failures, 0);
+  assert.match(run.emails[0].reason, /decoded/);
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.api.gmailRecords_(f.book).length, 2);
+  assert.equal(f.api.getData({ year: 2026 }).transactions.filter(t => t.notes.includes('Added automatically from Gmail.')).length, 1);
+});
+test('Gmail refuses invalid encoding instead of extracting partial or alternate amounts', () => {
+  const f = gmailFixture();
+  for (const data of ['a', 'YQ=', 'YQ===', 'ab=c', 'YWJj$garbage', { unexpected: 'value' }]) {
+    const email = gmailAlert(fictionalCardAlert); email.payload.body.data = data;
+    const result = f.api.gmailParse_(email);
+    assert.match(result.issue, /could not be decoded/); assert.equal(result.amount, undefined);
+  }
+  const email = gmailAlert(''); email.payload.mimeType = 'multipart/alternative'; delete email.payload.body;
+  email.payload.parts = [{ mimeType: 'text/plain', body: { data: 'YQ=' } }, { ...gmailAlert(fictionalCardAlert).payload, mimeType: 'text/html' }];
+  assert.match(f.api.gmailParse_(email).issue, /could not be decoded/);
+});
+test('Decoder exceptions become readable issues but service failures remain retryable', () => {
+  const f = gmailFixture(), decode = f.api.Utilities.base64DecodeWebSafe;
+  f.api.Utilities.base64DecodeWebSafe = () => { throw new Error('Could not decode string.'); };
+  assert.match(f.api.gmailParse_(f.messages[0]).issue, /could not be decoded/);
+  f.api.Utilities.base64DecodeWebSafe = () => { throw new Error('Service invoked too many times: base64DecodeWebSafe'); };
+  assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1 }), /Service invoked/);
+  assert.equal(f.api.gmailRecords_(f.book).length, 0);
+  assert.equal(f.api.getAutomationLogs().runs[0].status, 'Failed');
+  f.api.Utilities.base64DecodeWebSafe = decode;
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Imported');
+});
+test('Gmail authenticates the sender before decoding and retains unreadable-body reasons for ambiguous sources', () => {
+  const f = gmailFixture(), email = gmailAlert(fictionalCardAlert);
+  email.payload.headers[1].value = 'mx.google.com; dmarc=fail';
+  f.api.Utilities.base64DecodeWebSafe = () => { throw new Error('Decoder should not be called'); };
+  assert.match(f.api.gmailParse_(email).issue, /authenticated/);
+  const record = JSON.parse(f.properties['kashlo:workspace:v1']);
+  record.gmailImports.sources.push({ ...f.source, id: 'fictional-other-source', last4: '5678' });
+  f.properties['kashlo:workspace:v1'] = JSON.stringify(record);
+  f.messages[0].payload.body.data = 'bad#encoding';
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.match(f.api.gmailRecords_(f.book)[0].issue, /could not be decoded/);
+  assert.equal(f.api.gmailRecords_(f.book)[0].source, '');
 });

@@ -3460,7 +3460,7 @@ function gmailScan_(revision, trigger = "Manual") {
       if (!candidates.length) { skip("Does not match an enabled sender, account suffix and alert type."); continue; }
       const source = candidates.length === 1 ? candidates[0] : null;
       let issue = parsed.issue || "";
-      if (!source) issue = "This alert matches more than one source. Correct it manually.";
+      if (!source && !issue) issue = "This alert matches more than one source. Correct it manually.";
       if (source && (!Object.prototype.hasOwnProperty.call(options, source.method) ||
           (source.detail && !options[source.method].includes(source.detail)))) issue = "The selected payment method or account/app was removed. Edit the alert source or choose another one.";
       if (parsed.date && parsed.date > Utilities.formatDate(new Date(Number(email.internalDate) + 86400000), book.getSpreadsheetTimeZone(), "yyyy-MM-dd")) issue = "The transaction date is in the future. Check the original alert.";
@@ -3531,12 +3531,30 @@ function gmailScan_(revision, trigger = "Manual") {
 function gmailHeader_(email, name) {
   return (email.payload?.headers || []).filter(h => h.name.toLowerCase() === name.toLowerCase()).map(h => h.value).join("\n");
 }
+// Gmail uses base64url MIME bodies; normalize optional padding before Apps Script decoding.
+function gmailDecodeBody_(data) {
+  const unreadable = () => Object.assign(new Error("Email body could not be decoded."), { gmailBodyUnreadable: true });
+  if (typeof data !== "string") throw unreadable();
+  const encoded = data.replace(/[ \t\r\n]/g, ""), raw = encoded.replace(/=+$/, ""),
+    padded = raw + "=".repeat((4 - raw.length % 4) % 4);
+  if (!/^[A-Za-z0-9_-]*={0,2}$/.test(encoded) || raw.length % 4 === 1 || (encoded.includes("=") && encoded !== padded))
+    throw unreadable();
+  let bytes;
+  try { bytes = Utilities.base64DecodeWebSafe(padded); }
+  catch (error) {
+    const message = String(error?.message || error);
+    if (/quota|rate.?limit|too many|service invoked|permission|authoriz|unavailable|timed out/i.test(message) ||
+        !/decode|base.?64|encoding/i.test(message)) throw error;
+    throw unreadable();
+  }
+  return Utilities.newBlob(bytes).getDataAsString("UTF-8");
+}
 function gmailText_(payload) {
   const parts = [];
   const visit = p => {
     if (p.filename) return;
     if (p.body?.data && ["text/plain", "text/html"].includes(p.mimeType))
-      parts.push({ type: p.mimeType, text: Utilities.newBlob(Utilities.base64DecodeWebSafe(p.body.data)).getDataAsString("UTF-8") });
+      parts.push({ type: p.mimeType, text: gmailDecodeBody_(p.body.data) });
     (p.parts || []).forEach(visit);
   };
   visit(payload || {});
@@ -3556,12 +3574,19 @@ function gmailAlertDate_(text) {
 // Balances, statements, reminders and unknown formats never supply transaction amounts.
 function gmailParse_(email) {
   const from = gmailHeader_(email, "From"), address = from.match(/<([^<>]+)>/)?.[1] || from.trim(), sender = address.toLowerCase(),
-    text = gmailText_(email.payload), auth = (email.payload?.headers || []).filter(h => h.name.toLowerCase() === "authentication-results")
+    auth = (email.payload?.headers || []).filter(h => h.name.toLowerCase() === "authentication-results")
       .map(h => String(h.value).replace(/\r?\n[ \t]+/g, " ")), domain = sender.split("@")[1];
   const result = { sender, issue: "Unrecognized transaction alert. Check the email and enter its details." };
   if (!domain || !auth.some(line => /^mx\.google\.com\s*;/i.test(line.trim()) &&
       /\bdmarc=pass\b/i.test(line) && new RegExp("header\\.from=" + domain.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:[;\\s]|$)", "i").test(line))) {
     result.issue = "The sender could not be authenticated. Check the original email carefully."; return result;
+  }
+  let text;
+  try { text = gmailText_(email.payload); }
+  catch (error) {
+    if (!error.gmailBodyUnreadable) throw error;
+    result.issue = "The email body could not be decoded. Open the original alert and enter its details manually.";
+    return result;
   }
   if (/\b(failed|declined|unsuccessful|reversed|refund|statement|payment due|otp|one.time password)\b/i.test(text)) return result;
   let amount, merchant, date, last4, currency, channel;

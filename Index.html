@@ -2830,16 +2830,18 @@
       function reviewTransactionSave(job) {
         if (!job || job.status !== "failed" || state.saveBusy) return;
         if ((job.action || "addTransaction") === "addTransaction" && job.retryState === "notStarted") { openEntry(null, job); return; }
-        showModalContent('<dialog class="modal" aria-labelledby="saveReviewTitle"><div class="modal-head"><h2 id="saveReviewTitle">Check this save</h2><button type="button" class="close" aria-label="Close dialog">×</button></div><p>' +
+        const scan = job.action === 'scanGmailImports';
+        showModalContent('<dialog class="modal" aria-labelledby="saveReviewTitle"><div class="modal-head"><h2 id="saveReviewTitle">' + (scan ? 'Check this scan' : 'Check this save') + '</h2><button type="button" class="close" aria-label="Close dialog">×</button></div><p>' +
           esc(job.title || job.payload.description) + (job.action && job.action !== 'addTransaction' ? '' : ' · ' + esc(job.payload.date) + ' · ' + esc(job.payload.amount)) +
           '</p><div class="notice warning">' + esc(job.error) +
-          (job.retryState === 'notStarted' ? ' This change was not written. Correct it in the app, or retry the identical request.' : ' The result is uncertain. Check your sheet before starting this action again.') + '</div><details><summary>Submitted details</summary><dl>' +
+          (scan ? ' The scan stopped. Some alerts may already have been processed. Check Automation logs and Review. Continue the scan to resume; processed emails are skipped and uncertain imports are not repeated.' :
+            job.retryState === 'notStarted' ? ' This change was not written. Correct it in the app, or retry the identical request.' : ' The result is uncertain. Check your sheet before starting this action again.') + '</div><details><summary>Submitted details</summary><dl>' +
           Object.entries(job.payload).filter(([key]) => !['requestId', 'workspaceRevision', 'fingerprint', 'confirmed'].includes(key))
             .map(([key, value]) => '<dt>' + esc({ type: 'Journal', description: 'Description', amount: 'Amount',
               date: 'Date', category: 'Category', trip: 'Expense group', notes: 'Notes',
               paymentMethod: 'Payment method', paymentDetail: 'Payment account / app', sourceType: 'Original journal', row: 'Sheet row', entries: 'Selected transactions', changes: 'Changes', name: 'Name', month: 'Month', status: 'Status', previousStatus: 'Previous status', action: 'Action' }[key] || key) + '</dt><dd>' + esc(submittedChangeValue(value)) + '</dd>').join('') +
           '</dl></details><p>Dismissing this notice does not cancel or delete anything in your sheet.</p><div class="modal-footer"><button type="button" class="button outline" id="closeSaveReview" autofocus>Close</button><button type="button" class="button outline" id="dismissSaveNotice">Dismiss notice</button>' +
-          (['unknown', 'notStarted'].includes(job.retryState) ? '<button type="button" class="button" id="retryUnconfirmedSave">Retry same save</button>' : '') + '</div></dialog>');
+          (['unknown', 'notStarted'].includes(job.retryState) ? '<button type="button" class="button" id="retryUnconfirmedSave">' + (scan ? 'Continue scan' : 'Retry same save') + '</button>' : '') + '</div></dialog>');
         $(".close").onclick = $("#closeSaveReview").onclick = closeModal;
         $("#dismissSaveNotice").onclick = () => {
           transactionSaves.splice(transactionSaves.indexOf(job), 1);
@@ -2893,7 +2895,9 @@
               job.status = "saved";
             } catch (error) {
               job.status = "failed"; job.error = error.message;
-              try {
+              // Scans use permanent per-email receipts, not transaction request receipts.
+              // A missing transaction receipt cannot prove that no scan writes happened.
+              if (job.action !== 'scanGmailImports') try {
                 const receipt = await rpc("getSubmissionStatus", {
                   requestId: job.payload.requestId, workspaceRevision: job.payload.workspaceRevision });
                 if (receipt.status === "saved") { job.status = "saved"; job.result = receipt.result; }
@@ -5753,7 +5757,7 @@
           };
           $("#scanGmail").onclick = () => {
             $("#scanGmail").disabled = true;
-            return queueChange('scanGmailImports', { requestId: id() }, 'Scan Gmail alerts', { close: false });
+            return queueChange('scanGmailImports', { requestId: id() }, 'Scan Gmail alerts', { close: false, summary: 'Continue from saved scan progress; previously processed emails are skipped.' });
           };
           document.querySelectorAll('[data-remove-gmail]').forEach(button => {
             button.onclick = () => {

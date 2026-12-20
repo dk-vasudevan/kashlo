@@ -1779,3 +1779,26 @@ test('All account details stay optional and changing payment method clears the p
   const call = await page.evaluate(() => __calls.find(call => call.method === 'managePaymentOption'));
   expect(call.args.accountDetails).toEqual({ kind: 'bank', cardType: '', last4: '', billingDay: '' });
 });
+
+test('Failed Gmail scans warn about partial results and continue without transaction receipt claims', async ({ page }) => {
+  await page.evaluate(({ start }) => {
+    __snapshot.gmailImports = { enabled: true, version: 1, startDate: start, sources: [], issues: [], issueCount: 0 };
+    state.data.gmailImports = structuredClone(__snapshot.gmailImports);
+    __saveMode = 'error';
+  }, { start: date(1) });
+  await navigate(page, 'payments'); await page.locator('[data-manage="gmail"]').click();
+  await page.locator('#scanGmail').click();
+  await page.locator('[data-save-review]').click();
+  await expect(page.locator('#saveReviewTitle')).toHaveText('Check this scan');
+  await expect(page.locator('dialog')).toContainText('Some alerts may already have been processed');
+  await expect(page.locator('dialog')).toContainText('Automation logs and Review');
+  await expect(page.locator('dialog')).not.toContainText('This change was not written');
+  expect(await page.evaluate(() => __calls.filter(call => call.method === 'getSubmissionStatus').length)).toBe(0);
+  await expect(page.locator('#retryUnconfirmedSave')).toHaveText('Continue scan');
+  await page.evaluate(() => { __saveMode = 'success'; });
+  await page.locator('#retryUnconfirmedSave').click();
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => __calls.filter(call => call.method === 'scanGmailImports').length)).toBe(2);
+  const scans = await page.evaluate(() => __calls.filter(call => call.method === 'scanGmailImports'));
+  expect(scans[0].args).toEqual(scans[1].args);
+});
