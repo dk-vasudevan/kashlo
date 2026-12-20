@@ -7794,7 +7794,8 @@ function gmailFixture() {
   const f = fixture(), api = f.rawContext, source = { id: 'fictional-source', sender: 'alerts@example.test', last4: '4321', channel: 'card', method: 'Card', detail: 'Sample card' };
   api.Utilities.base64DecodeWebSafe = data => Buffer.from(data, 'base64url');
   api.Utilities.newBlob = bytes => ({ getDataAsString: () => Buffer.from(bytes).toString('utf8') });
-  api.Utilities.getUuid = () => 'fictional-source';
+  let gmailUuid = 0;
+  api.Utilities.getUuid = () => 'fictional-id-' + ++gmailUuid;
   const payment = f.book.insertSheet(f.config.paymentMethodsSheet);
   payment.getRange(1, 1, 2, 3).setValues([['Payment method', 'Name', 'Available for new entries'], ['Card', 'Sample card', 'Yes']]);
   // The fixture's older shared labels are deliberately made journal-specific.
@@ -8092,4 +8093,112 @@ test('Optional accounts do not permit invalid methods, unknown account labels or
   for (const source of [{ ...f.source, method: 'Not saved', detail: '' }, { ...f.source, detail: 'Unknown app' }, { ...f.source, method: '__proto__', detail: '' }])
     assert.throws(() => f.api.saveGmailImports({ ...input, sources: [source] }), /Choose a payment method/);
   assert.throws(() => f.api.saveGmailImports({ ...input, sources: [f.source, { ...f.source, detail: '' }] }), /one alert source/);
+});
+
+test('Automation logs are read-only on first visit and validate pagination and revision', () => {
+  const f = gmailFixture();
+  assert.equal(f.api.getAutomationLogs({ page: 0, workspaceRevision: 1 }).total, 0);
+  assert.equal(f.book.getSheetByName('Automation Logs'), null);
+  assert.equal(f.calls.length, 0);
+  for (const page of [-1, 5, 0.5, '0']) assert.throws(() => f.api.getAutomationLogs({ page }), /valid log page/);
+  assert.throws(() => f.api.getAutomationLogs({ workspaceRevision: 0 }), /Workspace settings changed/);
+});
+test('Automation logs distinguish added, issue-only and skipped emails without storing bodies', () => {
+  const f = gmailFixture();
+  f.messages.push(gmailAlert(fictionalCardAlert.replace('Sample appliance', 'Unknown shop'), { id: 'fictionalmail02' }));
+  f.messages.push(gmailAlert(fictionalCardAlert.replace('XX4321', 'XX9876'), { id: 'fictionalmail03' }));
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const run = f.api.getAutomationLogs().runs[0];
+  assert.equal(run.status, 'Completed'); assert.equal(run.trigger, 'Manual');
+  assert.equal(run.checked, 3); assert.equal(run.added, 1); assert.equal(run.issues, 1);
+  assert.equal(run.skipped, 1); assert.equal(run.failures, 0); assert.equal(run.pendingReview, 2);
+  assert.equal(run.emails.length, 3); assert.equal(run.emails[0].receivedAt, new Date(Number(f.messages[0].internalDate)).toISOString());
+  assert.match(run.emails[1].reason, /description/);
+  assert.ok(!JSON.stringify(run).includes('Available balance'));
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const next = f.api.getAutomationLogs().runs[0];
+  assert.equal(next.added, 0); assert.equal(next.issues, 0); assert.equal(next.skipped, 3); assert.equal(next.pendingReview, 2);
+});
+test('Automation logs persist Started before Gmail access and record retrieval failures safely', () => {
+  const f = gmailFixture(), get = f.api.Gmail.Users.Messages.get;
+  f.api.Gmail.Users.Messages.get = () => {
+    assert.equal(f.api.getAutomationLogs().runs[0].status, 'Started');
+    throw new Error('private token should never be logged');
+  };
+  assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1 }), /private token/);
+  const run = f.api.getAutomationLogs().runs[0];
+  assert.equal(run.status, 'Failed'); assert.equal(run.failures, 1); assert.equal(run.added, 0);
+  assert.equal(run.emails[0].id, 'fictionalmail01'); assert.match(run.message, /retrieve/);
+  assert.ok(!JSON.stringify(run).includes('private token'));
+  f.api.Gmail.Users.Messages.get = get;
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.api.getAutomationLogs().runs[0].added, 1);
+});
+test('Automation logs retain partial success and uncertain receipts prevent replay', () => {
+  const f = gmailFixture(), append = f.api.appendTransaction_;
+  f.messages.push(gmailAlert(fictionalCardAlert.replace('125.50', '126.50'), { id: 'fictionalmail02' }));
+  let calls = 0;
+  f.api.appendTransaction_ = (...args) => { if (++calls === 2) throw new Error('interrupted write'); return append(...args); };
+  assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1 }), /interrupted/);
+  const run = f.api.getAutomationLogs().runs[0];
+  assert.equal(run.status, 'Partial'); assert.equal(run.added, 1); assert.equal(run.failures, 1); assert.equal(run.pendingReview, 2);
+  assert.match(run.emails[1].status, /Uncertain/);
+  f.api.appendTransaction_ = append;
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.api.getAutomationLogs().runs[0].added, 0);
+  assert.equal(f.api.gmailRecords_(f.book).length, 2);
+});
+test('Automation log retention includes interrupted runs and preserves import receipts', () => {
+  const f = gmailFixture(); f.api.scanGmailImports({ workspaceRevision: 1 });
+  const receipt = JSON.stringify(f.api.gmailRecords_(f.book));
+  for (let i = 0; i < 104; i++) f.api.startGmailLog_(f.book, 'Manual');
+  const result = f.api.getAutomationLogs();
+  assert.equal(result.total, 100); assert.equal(result.runs.length, 20); assert.equal(result.hasMore, true);
+  assert.equal(result.runs[0].status, 'Started'); assert.equal(result.runs[0].pendingReview, null);
+  assert.equal(f.api.getAutomationLogs({ page: 4 }).runs.length, 20);
+  assert.equal(f.api.getAutomationLogs({ page: 4 }).hasMore, false);
+  assert.equal(JSON.stringify(f.api.gmailRecords_(f.book)), receipt);
+});
+test('Scheduled empty scans are logged and obsolete triggers are not', () => {
+  const f = gmailFixture(); f.messages.length = 0;
+  f.api.scheduledGmailImport({ triggerUid: 'obsolete' }); assert.equal(f.api.getAutomationLogs().total, 0);
+  f.api.scheduledGmailImport({ triggerUid: 'fictional-trigger' });
+  const logs = f.api.getAutomationLogs();
+  assert.equal(logs.runs[0].trigger, 'Scheduled'); assert.equal(logs.runs[0].checked, 0);
+  assert.equal(logs.runs[0].status, 'Completed'); assert.ok(logs.lastScheduledAt);
+});
+test('Log completion failure cannot mask successful imports or replay them', () => {
+  const f = gmailFixture();
+  f.api.finishGmailLog_ = () => { throw new Error('log unavailable'); };
+  assert.equal(f.api.scanGmailImports({ workspaceRevision: 1 }).ok, true);
+  assert.equal(f.api.getAutomationLogs().runs[0].status, 'Started');
+  assert.match(f.api.gmailState_().error, /log could not be completed/);
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.api.gmailRecords_(f.book).length, 1);
+});
+test('An unrelated Automation Logs sheet is preserved and stops scans before imports', () => {
+  const f = gmailFixture(), sheet = f.book.insertSheet('Automation Logs');
+  sheet.getRange(1, 1).setValue('Unrelated owner data');
+  assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1 }), /unexpected layout/);
+  assert.equal(sheet.getRange(1, 1).getValues()[0][0], 'Unrelated owner data'); assert.equal(f.calls.length, 0);
+});
+
+test('Automation log reads enforce the deployment owner', () => {
+  const f = gmailFixture();
+  f.api.Session.getActiveUser = () => ({ getEmail: () => 'another@example.test' });
+  assert.throws(() => f.api.getAutomationLogs(), /Access denied|owner|authorized/i);
+});
+test('Automation logs store fixed permission errors and count accepted imports correctly', () => {
+  const f = gmailFixture(), profile = f.api.Gmail.Users.getProfile;
+  f.api.Gmail.Users.getProfile = () => { throw new Error('Permission denied: sensitive credential'); };
+  assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1 }), /Permission denied/);
+  let run = f.api.getAutomationLogs().runs[0];
+  assert.match(run.message, /Google access/); assert.equal(run.pendingReview, null);
+  assert.ok(!JSON.stringify(run).includes('sensitive credential'));
+  f.api.Gmail.Users.getProfile = profile;
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const entry = f.api.getData({ year: 2026 }).transactions.find(t => t.issues.includes('Gmail import awaiting review'));
+  f.api.setReview({ ...entry, workspaceRevision: 1, requestId: 'log_accept_fictional', decision: 'Okay', acceptAutomatic: true });
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  run = f.api.getAutomationLogs().runs[0]; assert.equal(run.pendingReview, 0);
 });

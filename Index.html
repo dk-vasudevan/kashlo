@@ -1270,6 +1270,14 @@
         margin: 0;
         line-height: 1.8;
       }
+      .automation-log-run { margin-bottom: 18px; }
+      .automation-log-run h3 { margin: 0 0 7px; font-size: 15px; }
+      .automation-log-run summary { cursor: pointer; padding: 12px 0; }
+      .automation-log-run p, .automation-log-run a { overflow-wrap: anywhere; }
+      .automation-log-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 12px 0 18px; }
+      .automation-log-metrics dt { color: var(--muted); font-size: 12px; line-height: 1.5; }
+      .automation-log-metrics dd { margin: 5px 0 0; font-size: 20px; font-variant-numeric: tabular-nums; }
+      @media (max-width: 760px) { .automation-log-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
       .reviewactions {
         display: flex;
         flex-wrap: wrap;
@@ -2959,7 +2967,7 @@
           args = { ...args, workspaceRevision: args.workspaceRevision ?? state.data?.workspaceRevision };
         beginActivity();
         let releaseMutation;
-        if (!["getData", "getWorkspaceSettings", "getSubmissionStatus", "getGmailAuthorization"].includes(name)) {
+        if (!["getData", "getWorkspaceSettings", "getSubmissionStatus", "getGmailAuthorization", "getAutomationLogs"].includes(name)) {
           const previous = mutationCompletion;
           let finish;
           const current = new Promise(resolve => { finish = resolve; });
@@ -2982,6 +2990,7 @@
             else if (name === "saveWorkspaceSettings")
               runner.saveWorkspaceSettings(args);
             else if (name === "saveTransactionFormOptions") runner.saveTransactionFormOptions(args);
+            else if (name === "getAutomationLogs") runner.getAutomationLogs(args);
             else if (name === "getGmailAuthorization") runner.getGmailAuthorization();
             else if (name === "saveGmailImports") runner.saveGmailImports(args);
             else if (name === "scanGmailImports") runner.scanGmailImports(args);
@@ -4496,6 +4505,67 @@
           (config.issueCount > config.issues.length ? '<p>Showing the first 100 issues. Resolve these to see the remaining alerts.</p>' : '') + '</section>';
       }
 
+      let automationLogs = { page: 0, data: null, loading: false, error: '', revision: null };
+      let automationLogSequence = 0;
+      function automationLogTime(value) {
+        if (!value) return 'Not recorded';
+        if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return dateLabel(value) + ' (time not recorded)';
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? 'Not recorded' : new Intl.DateTimeFormat(settings()?.locale || 'en-US', {
+          timeZone: settings()?.timeZone || 'UTC', dateStyle: 'medium', timeStyle: 'short'
+        }).format(date);
+      }
+      function automationLogsView() {
+        const data = automationLogs.data;
+        const metric = (label, value) => '<div><dt>' + esc(label) + '</dt><dd>' + esc(value) + '</dd></div>';
+        return '<section aria-labelledby="automationLogsTitle"><div class="cardhead"><div><h2 id="automationLogsTitle">Automation logs</h2><p>Read-only Gmail scan history · all years · latest 100 runs. Times use your profile time zone.</p></div><button type="button" class="button outline" id="reloadAutomationLogs"' + (automationLogs.loading ? ' disabled' : '') + '>Reload logs</button></div>' +
+          '<p>No entries can be edited here. Open Review to correct an alert or accept a recorded transaction. Logs start with this app update.</p>' +
+          '<p id="automationLogsStatus" role="status">' + esc(automationLogs.loading ? 'Loading automation logs…' : automationLogs.error || (data ? data.total + ' scan runs recorded.' : '')) + '</p>' +
+          (data ? '<p>' + (data.enabled ? 'Daily Gmail imports are enabled, around 1 AM.' : 'Daily Gmail imports are off.') +
+            ' Last scheduled run: ' + esc(automationLogTime(data.lastScheduledAt)) + '.</p>' : '') +
+          (data?.warning ? '<p class="notice warning">' + esc(data.warning) + '</p>' : '') +
+          (data && !data.runs.length ? empty('No scans recorded yet', 'The next scheduled Gmail scan or Scan now will create a log. Opening this tab does not run an import.') : '') +
+          (data?.runs || []).map(run => {
+            const unfinished = run.status === 'Started', count = value => unfinished ? '—' : value;
+            return '<article class="card automation-log-run" aria-label="' + esc(run.trigger + ' scan · ' + automationLogTime(run.startedAt)) + '"><div class="cardhead"><div><h3>' +
+              esc(automationLogTime(run.startedAt)) + '</h3><p>' + esc(run.trigger) + ' scan' + (run.finishedAt ? ' · Finished ' + esc(automationLogTime(run.finishedAt)) : '') +
+              '</p></div><span class="pill ' + (run.status === 'Failed' || run.status === 'Partial' ? 'red' : unfinished ? 'warn' : 'green') + '">' +
+              esc(unfinished ? 'Started — no completion recorded' : run.status) + '</span></div>' +
+              '<dl class="automation-log-metrics">' + metric('Emails checked', count(run.checked)) + metric('Added to cash flow · awaiting Review', count(run.added)) +
+              metric('Alerts needing details · Review only', count(run.issues)) + metric('Skipped', count(run.skipped)) + metric('Failures / uncertain', count(run.failures)) +
+              metric('Total Gmail alerts pending Review at run end', unfinished || run.pendingReview === null ? 'Not checked' : run.pendingReview) + '</dl>' +
+              (unfinished ? '<p class="notice warning">The scan started but has no completion record yet. It may still be running or may have stopped. Some transactions could already be recorded; check Review before entering them manually.</p>' : '') +
+              (run.message ? '<p class="notice warning">' + esc(run.message) + '</p>' : '') +
+              (run.more ? '<p>More email results remain. Scan now or the next daily scan can continue.</p>' : '') +
+              (run.emails.length ? '<details><summary>View ' + run.emails.length + ' email outcomes</summary>' + run.emails.map(email =>
+                '<article class="reviewitem"><div><span class="pill">' + esc(email.status) + '</span><h3>' + esc(email.merchant || 'Bank alert') + '</h3><p>Received: ' +
+                esc(automationLogTime(email.receivedAt)) + '</p><p>' + esc(email.reason) + '</p><a href="https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(email.id) +
+                '" target="_blank" rel="noopener noreferrer">Open original email ↗</a></div></article>').join('') + '</details>' : '') + '</article>';
+          }).join('') +
+          (data && data.total > 20 ? '<nav class="reviewactions" aria-label="Automation log pages"><button class="button outline" id="previousAutomationLogs"' +
+            (automationLogs.loading || !data.page ? ' disabled' : '') + '>Previous</button><span>Page ' + (data.page + 1) + ' of ' + Math.ceil(data.total / 20) +
+            '</span><button class="button outline" id="nextAutomationLogs"' + (automationLogs.loading || !data.hasMore ? ' disabled' : '') + '>Next</button></nav>' : '') +
+          '<p class="crumb">If Google cannot start the script at all, no run log can be written. Check Apps Script → Executions for startup or authorization failures. Retention applies only to logs; permanent import receipts are kept.</p></section>';
+      }
+      async function loadAutomationLogs(page = 0) {
+        const sequence = ++automationLogSequence, revision = state.data?.workspaceRevision;
+        automationLogs = { ...automationLogs, page, revision, loading: true, error: '' };
+        render();
+        try {
+          const data = await rpc('getAutomationLogs', { page });
+          if (sequence !== automationLogSequence || state.data?.workspaceRevision !== revision) return;
+          automationLogs.data = data;
+        } catch (error) {
+          if (sequence !== automationLogSequence || state.data?.workspaceRevision !== revision) return;
+          automationLogs.error = error.message;
+        } finally {
+          if (sequence === automationLogSequence && state.data?.workspaceRevision === revision) {
+            automationLogs.loading = false;
+            if (state.view === 'payments' && state.manageSection === 'logs') render();
+          }
+        }
+      }
+
       function manage() {
         const tabs =
           '<div class="tabs" style="flex-wrap:wrap" role="group" aria-label="Manage section">' +
@@ -4507,6 +4577,7 @@
             ["automatic", "Automatic entries"],
             ["form", "Transaction form"],
             ["gmail", "Gmail imports"],
+            ["logs", "Automation logs"],
           ]
             .map(
               ([key, label]) =>
@@ -4524,7 +4595,8 @@
           "</div>";
         return (
           tabs +
-          (state.manageSection === "gmail" ? gmailManager() :
+          (state.manageSection === "logs" ? automationLogsView() :
+            state.manageSection === "gmail" ? gmailManager() :
             state.manageSection === "form" ? transactionFormManager() :
             state.manageSection === "automatic" ? automaticManager() :
             state.manageSection === "payments" ? payments() :
@@ -5586,10 +5658,19 @@
           button.onclick = () => {
             if (state.saveBusy) return;
             state.manageSection = button.dataset.manage;
+            if (state.manageSection === 'logs') automationLogs = { page: 0, data: null, loading: false, error: '', revision: state.data?.workspaceRevision };
             state.lookupSearch = "";
             render();
           };
         });
+        if (state.view === "payments" && state.manageSection === "logs") {
+          if (automationLogs.revision !== state.data?.workspaceRevision)
+            automationLogs = { page: 0, data: null, loading: false, error: '', revision: state.data?.workspaceRevision };
+          $("#reloadAutomationLogs").onclick = () => loadAutomationLogs(automationLogs.page);
+          $("#previousAutomationLogs")?.addEventListener('click', () => loadAutomationLogs(automationLogs.page - 1));
+          $("#nextAutomationLogs")?.addEventListener('click', () => loadAutomationLogs(automationLogs.page + 1));
+          if (!automationLogs.data && !automationLogs.loading && !automationLogs.error) void loadAutomationLogs();
+        }
         if (state.view === "payments" && state.manageSection === "gmail") {
           $("#addGmailSource").onclick = () => openGmailSource();
           document.querySelectorAll('[data-edit-gmail]').forEach(button => {

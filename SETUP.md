@@ -295,3 +295,9 @@ Turn off daily imports and save to stop the schedule. Removing a source stops fu
 If an older version showed **ScriptApp.newTrigger permission denied**, dismiss that failed-save notice and refresh after updating. Authorize both permissions, then save a new request. The app now checks scheduling access before starting a write, so missing permission does not block corrected retries.
 
 Google creates an authorization app name from the Apps Script project details. Give your copied project a clear name such as **Kashlo — Personal Finance** by clicking its title in the Apps Script editor. Previously sent Google security emails are unchanged by a rename.
+
+### Check Gmail scan history
+
+Open **Manage → Automation logs**. This read-only tab shows when each daily or manual scan started and finished, how many transactions were added, how many alerts need details in Review, skipped emails, and failures. Expand a run to see email outcomes and open the original emails. The pending Review count is a snapshot of Gmail alerts at the end of that run, not a live total.
+
+Logs begin after this update and keep the latest **100 runs**, across all years, in one **Automation Logs** sheet. Older processed emails may have only their received date recorded, without a time. Logs do not store full email bodies or attachments. An unfinished run is marked **Started — no completion recorded**; check Review before entering anything manually. If Google cannot start or authorize the script, a log cannot be written: check **Apps Script → Executions**. Opening or reloading logs does not scan Gmail. Permanent import receipts remain even when older logs are removed.

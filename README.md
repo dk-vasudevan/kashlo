@@ -51,6 +51,8 @@ On a phone, open the menu beside the logo to change pages. Tap **Details** on a 
 
 Choose your alert sources in **Manage → Gmail imports** to scan your own Gmail around 1 AM. Recognized card/UPI debit alerts are added with an automatic note and sent to Review. Unknown formats or descriptions stay out of totals until corrected. Gmail access is read-only and requires authorization. [Setup and supported formats →](SETUP.md#optional-gmail-transaction-imports)
 
+Open **Manage → Automation logs** to check scheduled and manual scans, counts, failures and source-email links. Logs are read-only and retain the latest 100 runs; Review is where you correct or accept entries.
+
 ## Before you start
 
 - **One workbook and private app across years.** Set **Reporting years** in **Profile & settings**, then use the year selector to view those years. Descriptions, defaults, payment choices, groups, and automatic schedules stay available.

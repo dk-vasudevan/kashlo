@@ -38,6 +38,7 @@ async function openApp(page) {
     window.__saveMode = 'success';
     window.__receipts = {};
     window.__receiptState = 'notStarted';
+    window.__automationLogs = { page: 0, total: 0, runs: [], hasMore: false, enabled: true, lastScheduledAt: '', warning: '' };
     window.__gmailAuthorization = { required: false, url: '' };
     const runner = (success, failure) => new Proxy({}, {
       get(_, method) {
@@ -45,6 +46,7 @@ async function openApp(page) {
         if (method === 'withFailureHandler') return handler => runner(success, handler);
         return args => {
           window.__calls.push({ method, args });
+          if (method === 'getAutomationLogs') return queueMicrotask(() => window.__logError ? failure({ message: window.__logError }) : success(structuredClone(window.__automationLogs)));
           if (method === 'getGmailAuthorization') return queueMicrotask(() => success(structuredClone(window.__gmailAuthorization)));
           if (method === 'getWorkspaceSettings') return queueMicrotask(() => success(structuredClone(window.__snapshot.profile || {
             setupRequired: false, revision: 1, ownerName: 'Sample User', ownerEmail: 'sample@example.test',
@@ -1624,4 +1626,35 @@ test('Cancelling a Gmail source edit retains the saved mapping and does not enqu
   expect(await page.evaluate(() => __calls.filter(c => c.method === 'saveGmailImports').length)).toBe(0);
   await page.locator('[data-edit-gmail]').click();
   await expect(page.locator('#gmailSender')).toHaveValue('alerts@example.test');
+});
+
+test('Automation logs show run outcomes, safe email links and mobile cards without write controls', async ({ page }) => {
+  await page.evaluate(() => {
+    __automationLogs = { page: 0, total: 1, hasMore: false, enabled: true, lastScheduledAt: '2026-11-18T19:30:00Z', warning: '', runs: [{
+      id: 'fictional-run', startedAt: '2026-11-18T19:30:00Z', finishedAt: '2026-11-18T19:31:00Z', trigger: 'Scheduled', status: 'Completed',
+      checked: 3, added: 1, issues: 1, skipped: 1, failures: 0, pendingReview: 2, more: false, message: '',
+      emails: [{ id: 'fictionalmail01', receivedAt: '2026-11-18T12:00:00Z', merchant: '<img src=x onerror=alert(1)>', status: 'Needs details', reason: 'Choose a saved description.' }]
+    }] };
+  });
+  await navigate(page, 'payments');
+  await page.locator('[data-manage="logs"]').click();
+  await expect(page.locator('#automationLogsStatus')).toHaveText('1 scan runs recorded.');
+  await expect(page.locator('.automation-log-metrics')).toContainText('Total Gmail alerts pending Review at run end');
+  await page.getByText('View 1 email outcomes', { exact: true }).click();
+  await expect(page.locator('.automation-log-run')).toContainText('<img src=x onerror=alert(1)>');
+  await expect(page.locator('.automation-log-run img')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Open original email' })).toHaveAttribute('href', /#all\/fictionalmail01$/);
+  await expect(page.locator('.automation-log-run button')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(await page.evaluate(() => __calls.filter(call => call.method === 'scanGmailImports').length)).toBe(0);
+});
+test('Automation logs recover from read errors and label unfinished scans honestly', async ({ page }) => {
+  await page.evaluate(() => { __logError = 'Sample read failure'; });
+  await navigate(page, 'payments'); await page.locator('[data-manage="logs"]').click();
+  await expect(page.locator('#automationLogsStatus')).toHaveText('Sample read failure');
+  await page.evaluate(() => { __logError = ''; __automationLogs.runs = [{ id: 'fictional-run', startedAt: '2026-11-18T12:00:00Z', trigger: 'Manual', status: 'Started', pendingReview: null, emails: [] }]; __automationLogs.total = 1; });
+  await page.locator('#reloadAutomationLogs').click();
+  await expect(page.locator('.automation-log-run')).toContainText('Started — no completion recorded');
+  await expect(page.locator('.automation-log-run')).toContainText('Some transactions could already be recorded');
+  await expect(page.locator('.automation-log-metrics dd').first()).toHaveText('—');
 });

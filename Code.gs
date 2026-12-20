@@ -3356,7 +3356,7 @@ function scheduledGmailImport(event) {
   authorize_();
   const settings = gmailSettings_();
   if (!settings.enabled || !event || String(event.triggerUid) !== settings.triggerId) return;
-  try { gmailScan_(); }
+  try { gmailScan_(undefined, "Scheduled"); }
   catch (error) { gmailSaveState_({ ...gmailState_(), lastRun: new Date().toISOString(), error: "Gmail import stopped. Check permissions and alert sources, then run Scan now." }); }
 }
 function scanGmailImports(input) {
@@ -3364,16 +3364,19 @@ function scanGmailImports(input) {
   if (!input || typeof input !== "object" || input.workspaceRevision === undefined) throw new Error("Refresh before scanning Gmail.");
   return gmailScan_(input.workspaceRevision);
 }
-function gmailScan_(revision) {
+function gmailScan_(revision, trigger = "Manual") {
   const lock = LockService.getScriptLock();
   lock.waitLock(FINANCE.limits.writeLockTimeoutMs);
+  let run = null, currentEmail = null, reviewIds = null;
   try {
     workspaceConfigCache_ = null;
     const settings = gmailSettings_();
     if (revision !== undefined && workspaceRecord_()?.revision !== revision) throw new Error("Workspace settings changed. Refresh before scanning Gmail.");
     if (!settings.enabled) throw new Error("Enable Gmail imports in Manage first.");
+    const book = book_();
+    run = startGmailLog_(book, trigger);
     gmailIdentity_();
-    const book = book_(), state = gmailState_(), now = Date.now(), start = Date.parse(settings.startDate + "T00:00:00Z") - 86400000,
+    const state = gmailState_(), now = Date.now(), start = Date.parse(settings.startDate + "T00:00:00Z") - 86400000,
       same = state.version === settings.version, since = Math.max(start, Number(same && state.since || start) - 2 * 86400000),
       until = same && state.until || now;
     const q = "in:anywhere -in:spam -in:trash {" + settings.sources.map(s => "from:" + s.sender).filter((s,i,a) => a.indexOf(s) === i).join(" ") +
@@ -3384,22 +3387,40 @@ function gmailScan_(revision) {
         const c = workspaceConfig_().layout.lookup;
         return mappingRows_(requiredSheet_(book, workspaceConfig_().lookupSheets[type])).filter(r => r[c.description - 1]).map(r => ({ type, description: String(r[c.description - 1]), category: String(r[c.category - 1]) }));
       });
+    const receipts = new Map(records.map(record => [record.id, record]));
+    reviewIds = new Set(records.filter(record => ["Issue", "Started"].includes(record.status)).map(record => record.id));
     const transactionKeys = new Set(), c = workspaceConfig_().layout.journal, dates = new Map();
     const transactionKey = (type, description, amount, date) => JSON.stringify([type, normalized_(description), Number(amount), date]);
     Object.keys(workspaceConfig_().sheets).forEach(type => {
       const journal = sheet_(book, type);
       journal.getRange(c.firstDataRow, 1, journal.getMaxRows() - c.firstDataRow + 1, journalWidth_()).getValues().forEach(r => {
         if (r[c.description - 1]) transactionKeys.add(transactionKey(type, r[c.description - 1], r[c.amount - 1], dateString_(r[c.date - 1], book.getSpreadsheetTimeZone(), dates)));
+        const note = String(r[c.reviewNote - 1] || "");
+        if (note.startsWith("Gmail import:") && r[c.decision - 1] !== "Okay") reviewIds.add(note.slice("Gmail import:".length).trim());
       });
     });
+    run.more = !!page.nextPageToken;
     for (const message of page.messages || []) {
-      if (known.has(message.id)) continue;
+      run.checked++;
+      currentEmail = { id: message.id, stage: "Retrieve" };
+      const skip = reason => {
+        run.skipped++; currentEmail.status = "Skipped"; currentEmail.reason = reason;
+        run.emails.push(currentEmail); currentEmail = null;
+      };
+      if (known.has(message.id)) {
+        const receipt = receipts.get(message.id);
+        currentEmail.receivedAt = receipt?.received || ""; currentEmail.merchant = receipt?.merchant || "";
+        skip("Already processed. Its permanent receipt prevents re-import."); continue;
+      }
       const email = Gmail.Users.Messages.get("me", message.id, { format: "full" });
+      currentEmail.stage = "Process";
+      currentEmail.receivedAt = new Date(Number(email.internalDate)).toISOString();
       const received = Utilities.formatDate(new Date(Number(email.internalDate)), book.getSpreadsheetTimeZone(), "yyyy-MM-dd");
-      if (received < settings.startDate) continue;
+      if (received < settings.startDate) { skip("Received before the chosen import start date."); continue; }
       const parsed = gmailParse_(email), candidates = settings.sources.filter(s => s.sender === parsed.sender &&
         (!parsed.last4 || s.last4 === parsed.last4) && (!parsed.channel || s.channel === parsed.channel));
-      if (!candidates.length) continue; // An alert for an account the user has not enabled.
+      currentEmail.merchant = parsed.merchant || "";
+      if (!candidates.length) { skip("Does not match an enabled sender, account suffix and alert type."); continue; }
       const source = candidates.length === 1 ? candidates[0] : null;
       let issue = parsed.issue || "";
       if (!source) issue = "This alert matches more than one source. Correct it manually.";
@@ -3428,18 +3449,47 @@ function gmailScan_(revision) {
         .forEach((value, i) => typeof value === "number" ? sheet.getRange(record.row, i + 1).setValue(value) : literal_(sheet.getRange(record.row, i + 1), value));
       SpreadsheetApp.flush();
       known.add(record.id);
+      reviewIds.add(record.id);
       if (!record.issue && values) {
+        currentEmail.stage = "Import";
         gmailMark_(sheet, record, "Started");
         const result = appendTransaction_(book, sheet_(book, match.type), values, match.type);
         gmailFinish_(book, sheet, record, result);
         transactionKeys.add(transactionKey(match.type, match.description, parsed.amount, parsed.date));
+        run.added++; currentEmail.status = "Added — awaiting review";
+        currentEmail.reason = "Added to cash flow and Review. Choose Okay, edit, or delete in Review.";
+      } else {
+        run.issues++; currentEmail.status = "Needs details"; currentEmail.reason = record.issue;
       }
+      run.emails.push(currentEmail); currentEmail = null;
     }
     gmailSaveState_({ version: settings.version, since: page.nextPageToken ? state.since || start : until,
       windowSince: same && state.until ? state.windowSince : since, until: page.nextPageToken ? until : null,
       pageToken: page.nextPageToken || "", lastRun: new Date().toISOString(), error: "" });
+    run.status = "Completed";
     return { ok: true };
-  } finally { lock.releaseLock(); }
+  } catch (error) {
+    if (run) {
+      run.failures++;
+      run.message = gmailLogError_(error, currentEmail);
+      run.status = run.added || run.issues ? "Partial" : "Failed";
+      if (currentEmail) {
+        currentEmail.status = currentEmail.stage === "Import" ? "Uncertain — check Review" : "Failed";
+        currentEmail.reason = run.message; run.emails.push(currentEmail);
+      }
+    }
+    throw error;
+  } finally {
+    if (run) {
+      run.finishedAt = new Date().toISOString(); run.pendingReview = reviewIds ? reviewIds.size : null;
+      try { finishGmailLog_(run); }
+      catch (error) {
+        // Log failures must not mask the original result or weaken import receipts.
+        try { gmailSaveState_({ ...gmailState_(), error: "The last scan log could not be completed. Check Review and the Apps Script execution history." }); } catch (_) {}
+      }
+    }
+    lock.releaseLock();
+  }
 }
 function gmailHeader_(email, name) {
   return (email.payload?.headers || []).filter(h => h.name.toLowerCase() === name.toLowerCase()).map(h => h.value).join("\n");
@@ -3496,4 +3546,86 @@ function gmailParse_(email) {
   const value = Number(amount.replace(/,/g, ""));
   if (!Number.isFinite(value) || value <= 0 || value > workspaceConfig_().limits.maximumAmount || merchant.length > 180) return result;
   return { sender, amount: value, currency, merchant, date, last4, channel, issue: "" };
+}
+
+// A single bounded audit table complements permanent import receipts. Only this
+// table is trimmed; deleting old run logs must never make an email importable again.
+const AUTOMATION_LOG_SHEET_ = "Automation Logs";
+const AUTOMATION_LOG_HEADERS_ = ["Run ID", "Record kind", "Started at", "Finished at", "Trigger", "Outcome", "Email ID", "Email received at", "Merchant", "Emails checked", "Added to cash flow", "Review issues", "Skipped", "Failures", "Pending review at run end", "More available", "Details"];
+function automationLogSheet_(book, create = false) {
+  let sheet = book.getSheetByName(AUTOMATION_LOG_SHEET_);
+  if (!sheet && create) sheet = automaticStorage_(book, AUTOMATION_LOG_SHEET_, AUTOMATION_LOG_HEADERS_);
+  if (sheet && (sheet.getMaxColumns() < AUTOMATION_LOG_HEADERS_.length ||
+      sheet.getRange(1, 1, 1, AUTOMATION_LOG_HEADERS_.length).getValues()[0].some((value, i) => value !== AUTOMATION_LOG_HEADERS_[i])))
+    throw new Error("The Automation Logs sheet has an unexpected layout. Keep its log columns unchanged.");
+  return sheet;
+}
+function automationLogWrite_(sheet, row, rows) {
+  const last = row + rows.length - 1;
+  if (last > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), last - sheet.getMaxRows());
+  sheet.getRange(row, 1, rows.length, AUTOMATION_LOG_HEADERS_.length).setRichTextValues(rows.map(values =>
+    values.map(value => SpreadsheetApp.newRichTextValue().setText(String(value ?? "")).build())));
+}
+function automationRunValues_(run) {
+  return [run.id, "Run", run.startedAt, run.finishedAt || "", run.trigger, run.status, "", "", "",
+    run.checked, run.added, run.issues, run.skipped, run.failures, run.pendingReview ?? "", run.more ? "Yes" : "No", run.message || ""];
+}
+function startGmailLog_(book, trigger) {
+  const sheet = automationLogSheet_(book, true);
+  // Trim before starting so interrupted runs cannot grow the table indefinitely.
+  const height = sheet.getLastRow(), starts = [];
+  if (height > 1) sheet.getRange(2, 1, height - 1, 2).getValues().forEach((row, i) => { if (row[1] === "Run") starts.push(i + 2); });
+  if (starts.length >= 100) sheet.deleteRows(2, starts[starts.length - 99] - 2);
+  const run = { id: Utilities.getUuid(), sheet, row: sheet.getLastRow() + 1,
+    startedAt: new Date().toISOString(), trigger, status: "Started", checked: 0, added: 0, issues: 0, skipped: 0, failures: 0,
+    pendingReview: null, more: false, emails: [] };
+  automationLogWrite_(sheet, run.row, [automationRunValues_(run)]);
+  SpreadsheetApp.flush();
+  return run;
+}
+function finishGmailLog_(run) {
+  // Details are batched and flushed before the summary can say Completed.
+  if (run.emails.length) {
+    automationLogWrite_(run.sheet, run.row + 1, run.emails.map(email =>
+      [run.id, "Email", run.startedAt, "", run.trigger, email.status, email.id, email.receivedAt || "", email.merchant || "",
+        "", "", "", "", "", "", "", email.reason || ""]));
+    SpreadsheetApp.flush();
+  }
+  automationLogWrite_(run.sheet, run.row, [automationRunValues_(run)]);
+  SpreadsheetApp.flush();
+}
+function gmailLogError_(error, email) {
+  if (email?.stage === "Import") return "An import may have started. Check Review and the journal. Its receipt prevents automatic replay.";
+  if (email?.stage === "Retrieve") return "Could not retrieve this email. It was not added; a later scan can retry retrieval.";
+  const text = String(error?.message || "");
+  if (/permission|authoriz|scope|credential|access/i.test(text)) return "Google access is missing or expired. Check Gmail and scheduled-task permissions in Manage.";
+  if (/quota|rate.?limit|too many|service invoked/i.test(text)) return "A Google service limit stopped the scan. Try again later.";
+  return "The scan stopped before completion. Check Review and scan again; processed emails will not be imported twice.";
+}
+function getAutomationLogs(input = {}) {
+  authorize_();
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Choose a valid log page.");
+  const page = input.page ?? 0;
+  if (!Number.isInteger(page) || page < 0 || page > 4) throw new Error("Choose a valid log page.");
+  if (input.workspaceRevision !== undefined && input.workspaceRevision !== workspaceRecord_()?.revision)
+    throw new Error("Workspace settings changed. Refresh before reading logs.");
+  const book = book_(), sheet = automationLogSheet_(book), runs = [], byId = new Map();
+  if (sheet && sheet.getLastRow() > 1) {
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, AUTOMATION_LOG_HEADERS_.length).getValues().forEach(r => {
+      const id = String(r[0] || "");
+      if (!id) return;
+      if (r[1] === "Run") {
+        const run = { id, startedAt: String(r[2]), finishedAt: String(r[3] || ""), trigger: String(r[4]), status: String(r[5]),
+          checked: Number(r[9]) || 0, added: Number(r[10]) || 0, issues: Number(r[11]) || 0, skipped: Number(r[12]) || 0,
+          failures: Number(r[13]) || 0, pendingReview: r[14] === "" ? null : Number(r[14]), more: r[15] === "Yes", message: String(r[16] || ""), emails: [] };
+        runs.push(run); byId.set(id, run);
+      } else if (r[1] === "Email" && byId.has(id)) byId.get(id).emails.push({ id: String(r[6]), receivedAt: String(r[7] || ""),
+        merchant: String(r[8] || ""), status: String(r[5]), reason: String(r[16] || "") });
+    });
+  }
+  runs.reverse();
+  const settings = gmailSettings_();
+  return { page, total: runs.length, runs: runs.slice(page * 20, (page + 1) * 20), hasMore: (page + 1) * 20 < runs.length,
+    enabled: !!settings.enabled, timeZone: book.getSpreadsheetTimeZone(), lastScheduledAt: runs.find(run => run.trigger === "Scheduled")?.startedAt || "",
+    warning: gmailState_().error || "" };
 }
