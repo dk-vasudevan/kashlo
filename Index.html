@@ -2350,6 +2350,11 @@
                 <path d="M3 10h18M7 15h4" /></svg
               ><span class="nav-text">Manage</span>
             </button>
+            <button data-view="logs" aria-label="Automation logs" title="Automation logs">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 6v5h5M4 11a8 8 0 1 1 2 7M12 7v5l3 2" /></svg
+              ><span class="nav-text">Automation logs</span>
+            </button>
           </nav>
         </div>
         <!-- Connection indicators and the workbook link are updated only after a successful server response. -->
@@ -4559,7 +4564,7 @@
         } finally {
           if (sequence === automationLogSequence && state.data?.workspaceRevision === revision) {
             automationLogs.loading = false;
-            if (state.view === 'payments' && state.manageSection === 'logs') render();
+            if (state.view === 'logs') render();
           }
         }
       }
@@ -4575,7 +4580,6 @@
             ["automatic", "Automatic entries"],
             ["form", "Transaction form"],
             ["gmail", "Gmail imports"],
-            ["logs", "Automation logs"],
           ]
             .map(
               ([key, label]) =>
@@ -4593,8 +4597,7 @@
           "</div>";
         return (
           tabs +
-          (state.manageSection === "logs" ? automationLogsView() :
-            state.manageSection === "gmail" ? gmailManager() :
+          (state.manageSection === "gmail" ? gmailManager() :
             state.manageSection === "form" ? transactionFormManager() :
             state.manageSection === "automatic" ? automaticManager() :
             state.manageSection === "payments" ? payments() :
@@ -5445,7 +5448,9 @@
                 ? dashboards()
                 : state.view === "payments"
                   ? manage()
-                  : review(flagged);
+                  : state.view === "logs"
+                    ? automationLogsView()
+                    : review(flagged);
       }
       // Reconcile keyed transaction rows and changed descendants without replacing
       // unchanged controls, table viewports, or the content container.
@@ -5590,6 +5595,7 @@
         const titles = {
           profile: state.setupRequired ? "Welcome to Kashlo" : "Profile & settings",
           payments: "Manage",
+          logs: "Automation logs",
           overview: "Overview",
           transactions: "Transactions",
           dashboards: "Dashboards",
@@ -5597,14 +5603,9 @@
           review: "Review",
         };
         $("#pageTitle").textContent = titles[state.view];
-        $("#breadcrumb").textContent =
-          state.view === "payments"
-            ? "Manage"
-            : state.view === "trips"
-              ? "Dashboards"
-              : state.view[0].toUpperCase() + state.view.slice(1);
+        $("#breadcrumb").textContent = titles[state.view];
         $("#monthSelect").hidden =
-          ["review", "payments", "profile"].includes(state.view) ||
+          ["review", "payments", "profile", "logs"].includes(state.view) ||
           state.view === "transactions" ||
           isGroupDashboard();
         // The badge counts records with issues rather than individual issues.
@@ -5656,12 +5657,11 @@
           button.onclick = () => {
             if (state.saveBusy) return;
             state.manageSection = button.dataset.manage;
-            if (state.manageSection === 'logs') automationLogs = { page: 0, data: null, loading: false, error: '', revision: state.data?.workspaceRevision };
             state.lookupSearch = "";
             render();
           };
         });
-        if (state.view === "payments" && state.manageSection === "logs") {
+        if (state.view === "logs") {
           if (automationLogs.revision !== state.data?.workspaceRevision)
             automationLogs = { page: 0, data: null, loading: false, error: '', revision: state.data?.workspaceRevision };
           $("#reloadAutomationLogs").onclick = () => loadAutomationLogs(automationLogs.page);
@@ -5991,6 +5991,7 @@
           view = "dashboards";
         }
         state.view = view;
+        if (view === 'logs') automationLogs = { page: 0, data: null, loading: false, error: '', revision: state.data?.workspaceRevision };
         state.search = "";
         state.trip = "";
         render();
@@ -6076,6 +6077,7 @@
             }
           } else selectedTransactions.clear();
           state.data = data;
+          if (state.view === 'logs') automationLogs = { page: 0, data: null, loading: false, error: '', revision: data.workspaceRevision };
           state.year = data.config.year;
           state.setupRequired = false;
           if (previousYear !== data.config.year) {
@@ -6866,7 +6868,7 @@
       // Rebuild year labels whenever configuration loads or the view changes.
       function renderSettings() {
         const config = settings();
-        $("#periodControls").hidden = ["profile", "payments"].includes(state.view);
+        $("#periodControls").hidden = ["profile", "payments", "logs"].includes(state.view);
         $("#reportYearTrigger").disabled = !config || state.loading;
         $("#monthSelect").disabled = !config;
         $("#monthSelect").innerHTML = config
@@ -6893,7 +6895,7 @@
         syncSearchableChoice("reportYear", "Year");
         $("#reportYearTrigger").setAttribute("aria-label", "Select year, " + config.year);
         $("#reportYearTrigger").disabled = state.loading;
-        $("#periodControls").hidden = ["profile", "payments"].includes(state.view);
+        $("#periodControls").hidden = ["profile", "payments", "logs"].includes(state.view);
       }
       bindSearchableChoice("reportYear", "Year", () => {
         return (state.data?.years || [settings()?.year]).filter(Number.isInteger).map(String);

@@ -1636,8 +1636,13 @@ test('Automation logs use a readable table with outcomes, reasons and safe email
       emails: [{ id: 'fictionalmail01', receivedAt: '2026-11-18T12:00:00Z', merchant: '<img src=x onerror=alert(1)>', status: 'Needs details', reason: 'Choose a saved description.' }]
     }] };
   });
-  await navigate(page, 'payments');
-  await page.locator('[data-manage="logs"]').click();
+  await navigate(page, 'logs');
+  await expect(page.locator('#pageTitle')).toHaveText('Automation logs');
+  await expect(page.locator('#breadcrumb')).toHaveText('Automation logs');
+  await expect(page.locator('#periodControls')).toBeHidden();
+  await expect(page.locator('[data-view="logs"]')).toHaveAttribute('aria-current', 'page');
+  expect(await page.locator('[data-view="payments"]').evaluate(node => node.nextElementSibling.dataset.view)).toBe('logs');
+  await expect(page.locator('[data-manage="logs"]')).toHaveCount(0);
   await expect(page.locator('#automationLogsStatus')).toHaveText('1 scan runs recorded.');
   const table = page.locator('.automation-log-table');
   await expect(table.getByRole('columnheader')).toHaveText(['Date', 'What happened', 'Reason / details']);
@@ -1650,10 +1655,14 @@ test('Automation logs use a readable table with outcomes, reasons and safe email
   await expect(table.getByRole('row')).toHaveCount(3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(await page.evaluate(() => __calls.filter(call => call.method === 'scanGmailImports').length)).toBe(0);
+  await page.locator('#refreshButton').click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(call => call.method === 'getAutomationLogs').length)).toBe(2);
+  await navigate(page, 'payments');
+  await expect(page.locator('[data-manage="logs"]')).toHaveCount(0);
 });
 test('Automation logs recover from read errors and label unfinished scans honestly', async ({ page }) => {
   await page.evaluate(() => { __logError = 'Sample read failure'; });
-  await navigate(page, 'payments'); await page.locator('[data-manage="logs"]').click();
+  await navigate(page, 'logs');
   await expect(page.locator('#automationLogsStatus')).toHaveText('Sample read failure');
   await page.evaluate(() => { __logError = ''; __automationLogs.runs = [{ id: 'fictional-run', startedAt: '2026-11-18T12:00:00Z', trigger: 'Manual', status: 'Started', pendingReview: null, emails: [] }]; __automationLogs.total = 1; });
   await page.locator('#reloadAutomationLogs').click();
