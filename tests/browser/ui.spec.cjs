@@ -1628,7 +1628,7 @@ test('Cancelling a Gmail source edit retains the saved mapping and does not enqu
   await expect(page.locator('#gmailSender')).toHaveValue('alerts@example.test');
 });
 
-test('Automation logs show run outcomes, safe email links and mobile cards without write controls', async ({ page }) => {
+test('Automation logs use a readable table with outcomes, reasons and safe email links', async ({ page }) => {
   await page.evaluate(() => {
     __automationLogs = { page: 0, total: 1, hasMore: false, enabled: true, lastScheduledAt: '2026-11-18T19:30:00Z', warning: '', runs: [{
       id: 'fictional-run', startedAt: '2026-11-18T19:30:00Z', finishedAt: '2026-11-18T19:31:00Z', trigger: 'Scheduled', status: 'Completed',
@@ -1639,12 +1639,15 @@ test('Automation logs show run outcomes, safe email links and mobile cards witho
   await navigate(page, 'payments');
   await page.locator('[data-manage="logs"]').click();
   await expect(page.locator('#automationLogsStatus')).toHaveText('1 scan runs recorded.');
-  await expect(page.locator('.automation-log-metrics')).toContainText('Total Gmail alerts pending Review at run end');
-  await page.getByText('View 1 email outcomes', { exact: true }).click();
-  await expect(page.locator('.automation-log-run')).toContainText('<img src=x onerror=alert(1)>');
-  await expect(page.locator('.automation-log-run img')).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Open original email' })).toHaveAttribute('href', /#all\/fictionalmail01$/);
-  await expect(page.locator('.automation-log-run button')).toHaveCount(0);
+  const table = page.locator('.automation-log-table');
+  await expect(table.getByRole('columnheader')).toHaveText(['Date', 'What happened', 'Reason / details']);
+  await expect(table).toContainText('Gmail alerts pending Review at run end: 2');
+  await expect(table).toContainText('Choose a saved description.');
+  await expect(table).toContainText('<img src=x onerror=alert(1)>');
+  await expect(table.locator('img')).toHaveCount(0);
+  await expect(table.getByRole('link', { name: 'Open email' })).toHaveAttribute('href', /#all\/fictionalmail01$/);
+  await expect(table.locator('button')).toHaveCount(0);
+  await expect(table.getByRole('row')).toHaveCount(3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(await page.evaluate(() => __calls.filter(call => call.method === 'scanGmailImports').length)).toBe(0);
 });
@@ -1654,7 +1657,7 @@ test('Automation logs recover from read errors and label unfinished scans honest
   await expect(page.locator('#automationLogsStatus')).toHaveText('Sample read failure');
   await page.evaluate(() => { __logError = ''; __automationLogs.runs = [{ id: 'fictional-run', startedAt: '2026-11-18T12:00:00Z', trigger: 'Manual', status: 'Started', pendingReview: null, emails: [] }]; __automationLogs.total = 1; });
   await page.locator('#reloadAutomationLogs').click();
-  await expect(page.locator('.automation-log-run')).toContainText('Started — no completion recorded');
-  await expect(page.locator('.automation-log-run')).toContainText('Some transactions could already be recorded');
-  await expect(page.locator('.automation-log-metrics dd').first()).toHaveText('—');
+  await expect(page.locator('.automation-log-table')).toContainText('Started — no completion recorded');
+  await expect(page.locator('.automation-log-table')).toContainText('Some transactions could already be recorded');
+  await expect(page.locator('.automation-log-table')).not.toContainText('undefined emails');
 });

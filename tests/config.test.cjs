@@ -8100,7 +8100,7 @@ test('Automation logs are read-only on first visit and validate pagination and r
   assert.equal(f.api.getAutomationLogs({ page: 0, workspaceRevision: 1 }).total, 0);
   assert.equal(f.book.getSheetByName('Automation Logs'), null);
   assert.equal(f.calls.length, 0);
-  for (const page of [-1, 5, 0.5, '0']) assert.throws(() => f.api.getAutomationLogs({ page }), /valid log page/);
+  for (const page of [-1, 0.5, '0', Number.MAX_SAFE_INTEGER]) assert.throws(() => f.api.getAutomationLogs({ page }), /valid log page/);
   assert.throws(() => f.api.getAutomationLogs({ workspaceRevision: 0 }), /Workspace settings changed/);
 });
 test('Automation logs distinguish added, issue-only and skipped emails without storing bodies', () => {
@@ -8148,16 +8148,31 @@ test('Automation logs retain partial success and uncertain receipts prevent repl
   assert.equal(f.api.getAutomationLogs().runs[0].added, 0);
   assert.equal(f.api.gmailRecords_(f.book).length, 2);
 });
-test('Automation log retention includes interrupted runs and preserves import receipts', () => {
+test('Automation logs retain 60 days including more than 100 runs and preserve receipts', () => {
   const f = gmailFixture(); f.api.scanGmailImports({ workspaceRevision: 1 });
   const receipt = JSON.stringify(f.api.gmailRecords_(f.book));
+  const sheet = f.book.getSheetByName('Automation Logs');
+  sheet.getRange(2, 3).setValue(new Date(Date.now() - 61 * 86400000).toISOString());
+  const retained = f.api.startGmailLog_(f.book, 'Manual');
+  assert.equal(sheet.getRange(2, 1).getValues()[0][0], retained.id);
+  assert.equal(sheet.getLastRow(), 2); // Expired summary and email detail are removed together.
   for (let i = 0; i < 104; i++) f.api.startGmailLog_(f.book, 'Manual');
   const result = f.api.getAutomationLogs();
-  assert.equal(result.total, 100); assert.equal(result.runs.length, 20); assert.equal(result.hasMore, true);
+  assert.equal(result.total, 105); assert.equal(result.runs.length, 20); assert.equal(result.hasMore, true);
   assert.equal(result.runs[0].status, 'Started'); assert.equal(result.runs[0].pendingReview, null);
-  assert.equal(f.api.getAutomationLogs({ page: 4 }).runs.length, 20);
-  assert.equal(f.api.getAutomationLogs({ page: 4 }).hasMore, false);
+  assert.equal(f.api.getAutomationLogs({ page: 5 }).runs.length, 5);
+  assert.equal(f.api.getAutomationLogs({ page: 5 }).hasMore, false);
+  assert.equal(f.api.getAutomationLogs({ page: 99 }).page, 5);
   assert.equal(JSON.stringify(f.api.gmailRecords_(f.book)), receipt);
+});
+test('Automation log reads hide expired runs without modifying storage', () => {
+  const f = gmailFixture(), old = f.api.startGmailLog_(f.book, 'Scheduled');
+  old.sheet.getRange(old.row, 3).setValue(new Date(Date.now() - 61 * 86400000).toISOString());
+  assert.equal(f.api.getAutomationLogs().total, 0);
+  assert.equal(old.sheet.getLastRow(), 2);
+  old.sheet.getRange(old.row, 3).setValue(new Date(Date.now() - 59 * 86400000).toISOString());
+  assert.equal(f.api.getAutomationLogs().total, 1);
+  assert.ok(f.api.getAutomationLogs().lastScheduledAt);
 });
 test('Scheduled empty scans are logged and obsolete triggers are not', () => {
   const f = gmailFixture(); f.messages.length = 0;

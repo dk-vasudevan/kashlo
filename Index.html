@@ -1270,14 +1270,14 @@
         margin: 0;
         line-height: 1.8;
       }
-      .automation-log-run { margin-bottom: 18px; }
-      .automation-log-run h3 { margin: 0 0 7px; font-size: 15px; }
-      .automation-log-run summary { cursor: pointer; padding: 12px 0; }
-      .automation-log-run p, .automation-log-run a { overflow-wrap: anywhere; }
-      .automation-log-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 12px 0 18px; }
-      .automation-log-metrics dt { color: var(--muted); font-size: 12px; line-height: 1.5; }
-      .automation-log-metrics dd { margin: 5px 0 0; font-size: 20px; font-variant-numeric: tabular-nums; }
-      @media (max-width: 760px) { .automation-log-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      .automation-log-table { table-layout: fixed; white-space: normal; }
+      .automation-log-table th, .automation-log-table td { overflow-wrap: anywhere; vertical-align: top; padding: 12px 9px; line-height: 1.6; }
+      .automation-log-table th:first-child { width: 22%; }
+      .automation-log-table th:nth-child(2) { width: 30%; }
+      .automation-log-table small, .automation-log-table a { display: block; margin-top: 5px; }
+      .automation-log-table small { color: var(--muted); }
+      .automation-log-summary { background: var(--paper); }
+      .automation-log-summary td { border-top: 1px solid var(--line); }
       .reviewactions {
         display: flex;
         flex-wrap: wrap;
@@ -4517,31 +4517,28 @@
       }
       function automationLogsView() {
         const data = automationLogs.data;
-        const metric = (label, value) => '<div><dt>' + esc(label) + '</dt><dd>' + esc(value) + '</dd></div>';
-        return '<section aria-labelledby="automationLogsTitle"><div class="cardhead"><div><h2 id="automationLogsTitle">Automation logs</h2><p>Read-only Gmail scan history · all years · latest 100 runs. Times use your profile time zone.</p></div><button type="button" class="button outline" id="reloadAutomationLogs"' + (automationLogs.loading ? ' disabled' : '') + '>Reload logs</button></div>' +
+        const outcome = status => '<span class="pill ' + (/Failed|Partial|Uncertain/.test(status) ? 'red' : /Started|Needs details/.test(status) ? 'warn' : '') + '">' + esc(status) + '</span>';
+        return '<section aria-labelledby="automationLogsTitle"><div class="cardhead"><div><h2 id="automationLogsTitle">Automation logs</h2><p>Read-only Gmail scan history · all years · last 60 days. Times use your profile time zone.</p></div><button type="button" class="button outline" id="reloadAutomationLogs"' + (automationLogs.loading ? ' disabled' : '') + '>Reload logs</button></div>' +
           '<p>No entries can be edited here. Open Review to correct an alert or accept a recorded transaction. Logs start with this app update.</p>' +
           '<p id="automationLogsStatus" role="status">' + esc(automationLogs.loading ? 'Loading automation logs…' : automationLogs.error || (data ? data.total + ' scan runs recorded.' : '')) + '</p>' +
           (data ? '<p>' + (data.enabled ? 'Daily Gmail imports are enabled, around 1 AM.' : 'Daily Gmail imports are off.') +
             ' Last scheduled run: ' + esc(automationLogTime(data.lastScheduledAt)) + '.</p>' : '') +
           (data?.warning ? '<p class="notice warning">' + esc(data.warning) + '</p>' : '') +
           (data && !data.runs.length ? empty('No scans recorded yet', 'The next scheduled Gmail scan or Scan now will create a log. Opening this tab does not run an import.') : '') +
-          (data?.runs || []).map(run => {
-            const unfinished = run.status === 'Started', count = value => unfinished ? '—' : value;
-            return '<article class="card automation-log-run" aria-label="' + esc(run.trigger + ' scan · ' + automationLogTime(run.startedAt)) + '"><div class="cardhead"><div><h3>' +
-              esc(automationLogTime(run.startedAt)) + '</h3><p>' + esc(run.trigger) + ' scan' + (run.finishedAt ? ' · Finished ' + esc(automationLogTime(run.finishedAt)) : '') +
-              '</p></div><span class="pill ' + (run.status === 'Failed' || run.status === 'Partial' ? 'red' : unfinished ? 'warn' : 'green') + '">' +
-              esc(unfinished ? 'Started — no completion recorded' : run.status) + '</span></div>' +
-              '<dl class="automation-log-metrics">' + metric('Emails checked', count(run.checked)) + metric('Added to cash flow · awaiting Review', count(run.added)) +
-              metric('Alerts needing details · Review only', count(run.issues)) + metric('Skipped', count(run.skipped)) + metric('Failures / uncertain', count(run.failures)) +
-              metric('Total Gmail alerts pending Review at run end', unfinished || run.pendingReview === null ? 'Not checked' : run.pendingReview) + '</dl>' +
-              (unfinished ? '<p class="notice warning">The scan started but has no completion record yet. It may still be running or may have stopped. Some transactions could already be recorded; check Review before entering them manually.</p>' : '') +
-              (run.message ? '<p class="notice warning">' + esc(run.message) + '</p>' : '') +
-              (run.more ? '<p>More email results remain. Scan now or the next daily scan can continue.</p>' : '') +
-              (run.emails.length ? '<details><summary>View ' + run.emails.length + ' email outcomes</summary>' + run.emails.map(email =>
-                '<article class="reviewitem"><div><span class="pill">' + esc(email.status) + '</span><h3>' + esc(email.merchant || 'Bank alert') + '</h3><p>Received: ' +
-                esc(automationLogTime(email.receivedAt)) + '</p><p>' + esc(email.reason) + '</p><a href="https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(email.id) +
-                '" target="_blank" rel="noopener noreferrer">Open original email ↗</a></div></article>').join('') + '</details>' : '') + '</article>';
-          }).join('') +
+          (data?.runs.length ? '<div class="tablewrap" role="region" aria-labelledby="automationLogsTitle" tabindex="0"><table class="automation-log-table"><caption class="visually-hidden">Gmail scan history for the last 60 days, newest scans first</caption><thead><tr><th scope="col">Date</th><th scope="col">What happened</th><th scope="col">Reason / details</th></tr></thead>' + data.runs.map(run => {
+            const unfinished = run.status === 'Started';
+            const summary = unfinished ? 'No completion recorded. The scan may still be running or may have stopped. Some transactions could already be recorded; check Review.' :
+              run.checked + ' emails checked · ' + run.added + ' added to cash flow and Review · ' + run.issues + ' alerts needing details · ' +
+              run.skipped + ' skipped · ' + run.failures + ' failures / uncertain. Gmail alerts pending Review at run end: ' + (run.pendingReview ?? 'Not checked') + '.';
+            return '<tbody><tr class="automation-log-summary"><td>' + esc(automationLogTime(run.startedAt)) +
+              (run.finishedAt ? '<small>Finished: ' + esc(automationLogTime(run.finishedAt)) + '</small>' : '') + '</td><td><strong>' + esc(run.trigger) + ' scan</strong><br>' +
+              outcome(unfinished ? 'Started — no completion recorded' : run.status) + '</td><td>' + esc(summary) +
+              (run.message ? '<br>' + esc(run.message) : '') + (run.more ? '<br>More results remain. Scan now or the next daily scan can continue.' : '') + '</td></tr>' +
+              run.emails.map(email => '<tr><td>' + esc(automationLogTime(run.startedAt)) + '</td><td>' + outcome(email.status) + '<br>' +
+                esc(email.merchant || 'Bank alert') + '<a href="https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(email.id) +
+                '" target="_blank" rel="noopener noreferrer">Open email ↗</a></td><td>' + esc(email.reason) +
+                '<small>Email received: ' + esc(automationLogTime(email.receivedAt)) + '</small></td></tr>').join('') + '</tbody>';
+          }).join('') + '</table></div>' : '') +
           (data && data.total > 20 ? '<nav class="reviewactions" aria-label="Automation log pages"><button class="button outline" id="previousAutomationLogs"' +
             (automationLogs.loading || !data.page ? ' disabled' : '') + '>Previous</button><span>Page ' + (data.page + 1) + ' of ' + Math.ceil(data.total / 20) +
             '</span><button class="button outline" id="nextAutomationLogs"' + (automationLogs.loading || !data.hasMore ? ' disabled' : '') + '>Next</button></nav>' : '') +
@@ -4555,6 +4552,7 @@
           const data = await rpc('getAutomationLogs', { page });
           if (sequence !== automationLogSequence || state.data?.workspaceRevision !== revision) return;
           automationLogs.data = data;
+          automationLogs.page = data.page;
         } catch (error) {
           if (sequence !== automationLogSequence || state.data?.workspaceRevision !== revision) return;
           automationLogs.error = error.message;

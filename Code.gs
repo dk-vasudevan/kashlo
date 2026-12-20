@@ -3572,10 +3572,15 @@ function automationRunValues_(run) {
 }
 function startGmailLog_(book, trigger) {
   const sheet = automationLogSheet_(book, true);
-  // Trim before starting so interrupted runs cannot grow the table indefinitely.
-  const height = sheet.getLastRow(), starts = [];
-  if (height > 1) sheet.getRange(2, 1, height - 1, 2).getValues().forEach((row, i) => { if (row[1] === "Run") starts.push(i + 2); });
-  if (starts.length >= 100) sheet.deleteRows(2, starts[starts.length - 99] - 2);
+  // Remove expired run groups, including unfinished runs, without touching receipts.
+  const height = sheet.getLastRow(), cutoff = Date.now() - 60 * 86400000, groups = [];
+  if (height > 1) sheet.getRange(2, 1, height - 1, 3).getValues().forEach((row, i) => {
+    if (row[1] === "Run") groups.push({ row: i + 2, started: Date.parse(String(row[2])) });
+  });
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const group = groups[i], end = groups[i + 1]?.row || height + 1;
+    if (group.started < cutoff) sheet.deleteRows(group.row, end - group.row);
+  }
   const run = { id: Utilities.getUuid(), sheet, row: sheet.getLastRow() + 1,
     startedAt: new Date().toISOString(), trigger, status: "Started", checked: 0, added: 0, issues: 0, skipped: 0, failures: 0,
     pendingReview: null, more: false, emails: [] };
@@ -3606,15 +3611,16 @@ function getAutomationLogs(input = {}) {
   authorize_();
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Choose a valid log page.");
   const page = input.page ?? 0;
-  if (!Number.isInteger(page) || page < 0 || page > 4) throw new Error("Choose a valid log page.");
+  if (!Number.isSafeInteger(page) || page < 0 || page > Math.floor(Number.MAX_SAFE_INTEGER / 20)) throw new Error("Choose a valid log page.");
   if (input.workspaceRevision !== undefined && input.workspaceRevision !== workspaceRecord_()?.revision)
     throw new Error("Workspace settings changed. Refresh before reading logs.");
-  const book = book_(), sheet = automationLogSheet_(book), runs = [], byId = new Map();
+  const book = book_(), sheet = automationLogSheet_(book), runs = [], byId = new Map(), cutoff = Date.now() - 60 * 86400000;
   if (sheet && sheet.getLastRow() > 1) {
     sheet.getRange(2, 1, sheet.getLastRow() - 1, AUTOMATION_LOG_HEADERS_.length).getValues().forEach(r => {
       const id = String(r[0] || "");
       if (!id) return;
       if (r[1] === "Run") {
+        if (!(Date.parse(String(r[2])) >= cutoff)) return;
         const run = { id, startedAt: String(r[2]), finishedAt: String(r[3] || ""), trigger: String(r[4]), status: String(r[5]),
           checked: Number(r[9]) || 0, added: Number(r[10]) || 0, issues: Number(r[11]) || 0, skipped: Number(r[12]) || 0,
           failures: Number(r[13]) || 0, pendingReview: r[14] === "" ? null : Number(r[14]), more: r[15] === "Yes", message: String(r[16] || ""), emails: [] };
@@ -3624,8 +3630,8 @@ function getAutomationLogs(input = {}) {
     });
   }
   runs.reverse();
-  const settings = gmailSettings_();
-  return { page, total: runs.length, runs: runs.slice(page * 20, (page + 1) * 20), hasMore: (page + 1) * 20 < runs.length,
+  const settings = gmailSettings_(), currentPage = Math.min(page, Math.max(0, Math.ceil(runs.length / 20) - 1));
+  return { page: currentPage, total: runs.length, runs: runs.slice(currentPage * 20, (currentPage + 1) * 20), hasMore: (currentPage + 1) * 20 < runs.length,
     enabled: !!settings.enabled, timeZone: book.getSpreadsheetTimeZone(), lastScheduledAt: runs.find(run => run.trigger === "Scheduled")?.startedAt || "",
     warning: gmailState_().error || "" };
 }
