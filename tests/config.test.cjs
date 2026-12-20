@@ -8471,3 +8471,22 @@ test('Failed retry preserves the Issue receipt and stale-workspace retries do no
   assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1, messageId: 'fictionalmail01' }), /unavailable/);
   assert.equal(JSON.stringify(f.api.gmailRecords_(f.book)), before);
 });
+
+test('Gmail Review normalizes spreadsheet dates, serials and ISO text for correction fields', () => {
+  const f = gmailFixture();
+  f.messages[0] = gmailAlert(fictionalCardAlert.replace('Sample appliance', 'Unmapped merchant'));
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const sheet = f.book.getSheetByName('Gmail Imports');
+  for (const date of ['2026-11-18', f.api.dateSerial_('2026-11-18'), new Date('2026-11-17T18:30:00.000Z')]) {
+    sheet.getRange(2, 3).setValue(date);
+    sheet.getRange(2, 6).setValue(date);
+    const record = f.api.gmailSnapshot_(f.book).issues[0];
+    assert.equal(record.date, '2026-11-18');
+    assert.equal(record.received, '2026-11-18');
+    assert.equal(record.amount, 125.5);
+  }
+  for (const date of ['', 'not a date', '2026-02-30', 0, new Date(NaN)]) {
+    sheet.getRange(2, 6).setValue(date);
+    assert.equal(f.api.gmailSnapshot_(f.book).issues[0].date, '');
+  }
+});

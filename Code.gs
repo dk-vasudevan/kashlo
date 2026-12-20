@@ -3257,12 +3257,12 @@ function gmailSaveState_(state) {
   PropertiesService.getScriptProperties().setProperty("kashlo:gmail:scan", JSON.stringify({ ...state, workbook: workspaceConfig_().spreadsheetId }));
 }
 function gmailRecords_(book) {
-  const sheet = book.getSheetByName(GMAIL_LEDGER_);
+  const sheet = book.getSheetByName(GMAIL_LEDGER_), zone = book.getSpreadsheetTimeZone();
   if (sheet && (sheet.getMaxColumns() < GMAIL_HEADERS_.length ||
       sheet.getRange(1, 1, 1, GMAIL_HEADERS_.length).getValues()[0].some((value, i) => value !== GMAIL_HEADERS_[i])))
     throw new Error("The Gmail Imports sheet has an unexpected layout. Keep its receipt columns unchanged.");
   return !sheet || sheet.getLastRow() < 2 ? [] : sheet.getRange(2, 1, sheet.getLastRow() - 1, GMAIL_HEADERS_.length).getValues().map((r, i) => ({
-    id: String(r[0]), status: String(r[1]), received: String(r[2]), source: String(r[3]), merchant: String(r[4]), date: String(r[5]),
+    id: String(r[0]), status: String(r[1]), received: automaticDate_(r[2], zone), source: String(r[3]), merchant: String(r[4]), date: automaticDate_(r[5], zone),
     amount: r[6], currency: String(r[7]), issue: String(r[8]), description: String(r[9]), type: String(r[10]), row: i + 2
   })).filter(record => record.id);
 }
