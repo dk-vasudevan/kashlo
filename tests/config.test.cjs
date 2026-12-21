@@ -8548,3 +8548,149 @@ test('Bulk edits accept automatic entries only and keep remaining missing fields
   assert.ok(missing.issues.includes('Missing category'));
   assert.ok(!missing.issues.includes('Automatic entry awaiting review'));
 });
+
+function gmailScheduleFixture() {
+  const f = gmailFixture();
+  f.api.automaticToday_ = () => '2026-11-18';
+  f.api.saveAutomaticEntry({ action: 'save', type: 'expense', description: 'Sample appliance', category: 'Food',
+    amount: 125.5, firstDate: '2026-11-18', paymentMethod: 'Card', paymentDetail: 'Sample card', notes: 'Sample schedule note',
+    repeatEvery: 1, repeatUnit: 'months', workspaceRevision: 1, requestId: 'sample_combined_schedule' });
+  return f;
+}
+test('Gmail and a schedule create one transaction in either arrival order and keep one Review item', () => {
+  for (const scheduleFirst of [false, true]) {
+    const f = gmailScheduleFixture();
+    if (scheduleFirst) f.api.getData({ year: 2026 });
+    f.api.scanGmailImports({ workspaceRevision: 1 });
+    let data = f.api.getData({ year: 2026 });
+    const entries = data.transactions.filter(t => t.description === 'Sample appliance');
+    assert.equal(entries.length, 1);
+    const entry = entries[0];
+    assert.equal(entry.amount, 125.5); assert.equal(entry.category, 'Food');
+    assert.ok(entry.notes.includes('Sample schedule note')); assert.ok(entry.notes.includes('Added automatically from Gmail.'));
+    assert.ok(entry.reviewNote.includes('Found in Gmail and automatic schedule'));
+    assert.equal(entry.issues.filter(issue => /awaiting review/.test(issue)).length, 1);
+    assert.equal(data.gmailImports.issueCount, 0);
+    assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Imported');
+    const receipts = f.book.getSheetByName(f.config.automaticRunsSheet).getRange(2, 1, 1, 4).getValues()[0];
+    assert.equal(receipts[1], 'Added'); assert.equal(receipts[3], 'fictionalmail01');
+    f.api.scanGmailImports({ workspaceRevision: 1 });
+    data = f.api.getData({ year: 2026 });
+    assert.equal(data.transactions.filter(t => t.description === 'Sample appliance').length, 1);
+    f.api.setReview({ ...entry, decision: 'Okay', acceptAutomatic: true, note: entry.reviewNote,
+      workspaceRevision: 1, requestId: 'accept_combined_entry' });
+    assert.equal(f.api.getData({ year: 2026 }).transactions.find(t => t.description === 'Sample appliance').issues.length, 0);
+    const fresh = f.api.getData({ year: 2026 }).transactions.find(t => t.description === 'Sample appliance');
+    f.api.deleteTransaction({ ...fresh, confirmed: true, workspaceRevision: 1, requestId: 'delete_combined_entry' });
+    f.api.scanGmailImports({ workspaceRevision: 1 });
+    assert.equal(f.api.getData({ year: 2026 }).transactions.filter(t => t.description === 'Sample appliance').length, 0);
+  }
+});
+test('A second Gmail message cannot attach itself to an already linked scheduled occurrence', () => {
+  const f = gmailScheduleFixture();
+  f.messages.push(gmailAlert(fictionalCardAlert, { id: 'fictionalmail02' }));
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const data = f.api.getData({ year: 2026 });
+  assert.equal(data.transactions.filter(t => t.description === 'Sample appliance').length, 1);
+  assert.equal(data.gmailImports.issueCount, 1);
+  assert.match(data.gmailImports.issues[0].issue, /already has a Gmail alert/);
+});
+test('Combining preserves an already accepted scheduled transaction without asking for approval again', () => {
+  const f = gmailScheduleFixture();
+  const entry = f.api.getData({ year: 2026 }).transactions.find(t => t.description === 'Sample appliance');
+  f.api.setReview({ ...entry, decision: 'Okay', acceptAutomatic: true, note: entry.reviewNote,
+    workspaceRevision: 1, requestId: 'accept_before_gmail' });
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const updated = f.api.getData({ year: 2026 }).transactions.find(t => t.description === 'Sample appliance');
+  assert.equal(updated.decision, 'Okay'); assert.equal(updated.issues.length, 0);
+  assert.ok(updated.reviewNote.includes('Found in Gmail and automatic schedule'));
+});
+test('Gmail never recreates a removed scheduled payment or merges ambiguous schedules', () => {
+  const f = gmailScheduleFixture();
+  const entry = f.api.getData({ year: 2026 }).transactions.find(t => t.description === 'Sample appliance');
+  f.api.deleteTransaction({ ...entry, confirmed: true, workspaceRevision: 1, requestId: 'remove_before_gmail' });
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.match(f.api.gmailSnapshot_(f.book).issues[0].issue, /removed or changed/);
+  assert.equal(f.api.getData({ year: 2026 }).transactions.filter(t => t.description === 'Sample appliance').length, 0);
+  const other = gmailScheduleFixture();
+  other.api.saveAutomaticEntry({ action: 'save', type: 'expense', description: 'Sample appliance', category: 'Food', amount: 125.5,
+    firstDate: '2026-11-18', workspaceRevision: 1, requestId: 'another_matching_schedule' });
+  other.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.match(other.api.gmailSnapshot_(other.book).issues[0].issue, /More than one automatic schedule/);
+  assert.equal(other.api.gmailRecords_(other.book)[0].status, 'Issue');
+});
+test('Different amounts, dates or payment details are not combined merely because descriptions match', () => {
+  for (const text of [fictionalCardAlert.replace('125.50', '126.50'), fictionalCardAlert.replace('18-11-2026', '17-11-2026')]) {
+    const f = gmailScheduleFixture(); f.messages[0] = gmailAlert(text);
+    f.api.getData({ year: 2026 }); f.api.scanGmailImports({ workspaceRevision: 1 });
+    assert.equal(f.api.getData({ year: 2026 }).transactions.filter(t => t.description === 'Sample appliance').length, 2);
+    assert.ok(!f.api.getData({ year: 2026 }).transactions.some(t => t.reviewNote.includes('Found in Gmail and automatic schedule')));
+  }
+});
+test('Interrupted combined writes retain receipts and never replay either automatic source', () => {
+  for (const scheduleFirst of [false, true]) {
+    const f = gmailScheduleFixture();
+    if (scheduleFirst) f.api.getData({ year: 2026 });
+    const finish = f.api.gmailFinish_;
+    f.api.gmailFinish_ = () => { throw new Error('Sample interruption after journal write'); };
+    assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1 }), /interruption/);
+    f.api.gmailFinish_ = finish;
+    f.api.scanGmailImports({ workspaceRevision: 1 });
+    assert.equal(f.api.getData({ year: 2026 }).transactions.filter(t => t.description === 'Sample appliance').length, 1);
+    assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Started');
+    assert.throws(() => f.api.scanGmailImports({ workspaceRevision: 1, messageId: 'fictionalmail01' }), /Only failed alerts/);
+  }
+});
+test('Exact occurrence matching supports weekly intervals, month ends and end dates', () => {
+  const f = gmailFixture(), api = f.api;
+  assert.equal(api.automaticOccursOn_({ firstDate: '2026-01-31', repeatEvery: 1, repeatUnit: 'months' }, '2026-02-28'), true);
+  assert.equal(api.automaticOccursOn_({ firstDate: '2026-01-31', repeatEvery: 1, repeatUnit: 'months' }, '2026-03-28'), false);
+  assert.equal(api.automaticOccursOn_({ firstDate: '2026-01-01', repeatEvery: 4, repeatUnit: 'weeks' }, '2026-01-29'), true);
+  assert.equal(api.automaticOccursOn_({ firstDate: '2026-01-01', repeatEvery: 4, repeatUnit: 'weeks', endDate: '2026-01-28' }, '2026-01-29'), false);
+});
+
+test('Choosing a description for an unknown Gmail merchant joins the scheduled payment instead of adding twice', () => {
+  for (const scheduleFirst of [false, true]) {
+    const f = gmailScheduleFixture();
+    f.messages[0] = gmailAlert(fictionalCardAlert.replace('Sample appliance', 'Unmapped merchant'));
+    if (scheduleFirst) f.api.getData({ year: 2026 });
+    f.api.scanGmailImports({ workspaceRevision: 1 });
+    assert.equal(f.api.gmailSnapshot_(f.book).issueCount, 1);
+    const input = { gmailMessageId: 'fictionalmail01', type: 'expense', description: 'Sample appliance', category: 'Food',
+      date: '2026-11-18', amount: 125.5, paymentMethod: 'Card', paymentDetail: 'Sample card', notes: 'Manually matched payment',
+      requestId: 'manual_join_schedule', workspaceRevision: 1 };
+    const saved = f.api.addTransaction(input);
+    assert.equal(f.api.addTransaction(input).row, saved.row);
+    const entries = f.api.getData({ year: 2026 }).transactions.filter(t => t.description === 'Sample appliance');
+    assert.equal(entries.length, 1); assert.equal(entries[0].decision, 'Okay');
+    assert.equal(entries[0].notes, 'Manually matched payment\nAdded automatically from Gmail.');
+    assert.ok(entries[0].reviewNote.includes('Found in Gmail and automatic schedule'));
+    assert.equal(f.api.gmailSnapshot_(f.book).issueCount, 0);
+  }
+});
+test('Conflicting payment accounts and unrelated receipt columns cannot be silently combined', () => {
+  const f = gmailScheduleFixture();
+  f.book.getSheetByName(f.config.paymentMethodsSheet).getRange(3, 1, 1, 3).setValues([['Card', 'Other sample card', 'Yes']]);
+  f.book.getSheetByName(f.config.automaticEntriesSheet).getRange(2, 8).setValue('Other sample card');
+  f.api.getData({ year: 2026 }); f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.ok(!f.api.getData({ year: 2026 }).transactions.some(t => t.reviewNote.includes('Found in Gmail and automatic schedule')));
+  const g = gmailScheduleFixture(); g.api.getData({ year: 2026 });
+  const runs = g.book.getSheetByName(g.config.automaticRunsSheet);
+  runs.getRange(1, 4).setValue('Other existing data'); runs.getRange(2, 4).setValue('Keep this value');
+  g.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(runs.getRange(2, 4).getValues()[0][0], 'Keep this value');
+  assert.equal(g.api.gmailRecords_(g.book)[0].status, 'Issue');
+});
+test('Gmail fills missing payment labels on an unaccepted scheduled entry and keeps its saved group', () => {
+  const f = gmailScheduleFixture(), lc = f.config.layout.lookup;
+  f.sheets[f.resolve(f.config.lookupSheets.expense)].getRange(lc.firstDataRow, lc.trips).setValue('Sample event');
+  const schedules = f.book.getSheetByName(f.config.automaticEntriesSheet);
+  schedules.getRange(2, 7, 1, 3).setValues([['', '', 'Sample event']]);
+  const before = f.api.getData({ year: 2026 }).transactions.find(t => t.description === 'Sample appliance');
+  assert.equal(before.paymentMethod, '');
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const after = f.api.getData({ year: 2026 }).transactions.find(t => t.description === 'Sample appliance');
+  assert.equal(after.paymentMethod, 'Card'); assert.equal(after.paymentDetail, 'Sample card');
+  assert.equal(after.trip, 'Sample event');
+  assert.ok(after.reviewNote.includes('Found in Gmail and automatic schedule'));
+});

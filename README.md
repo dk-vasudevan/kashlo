@@ -51,7 +51,7 @@ Optional bank/card details are available in **Manage → Payment methods**: last
 
 ## Optional Gmail imports
 
-Choose your alert sources in **Manage → Gmail imports** to scan your own Gmail around 1 AM. Recognized card/UPI debit alerts are added with an automatic note and sent to Review. Unknown formats or descriptions stay out of totals until corrected. Use **Scan date range** for an inclusive received-date range, or **Retry email** in Review to re-read a failed alert. Already imported alerts remain protected against repeat imports. Gmail access is read-only and requires authorization. [Setup and supported formats →](SETUP.md#optional-gmail-transaction-imports)
+Choose your alert sources in **Manage → Gmail imports** to scan your own Gmail around 1 AM. Recognized card/UPI debit alerts are added with an automatic note and sent to Review. Unknown formats or descriptions stay out of totals until corrected. Use **Scan date range** for an inclusive received-date range, or **Retry email** in Review to re-read a failed alert. A uniquely matching automatic schedule and Gmail alert share one transaction, identified in Review. Already imported alerts remain protected against repeat imports. Gmail access is read-only and requires authorization. [Setup and supported formats →](SETUP.md#optional-gmail-transaction-imports)
 
 Open **Automation logs (below Manage)** to check scheduled and manual scans, counts, failures and source-email links. Logs are read-only and retain the last 60 days; Review is where you correct or accept entries.
 

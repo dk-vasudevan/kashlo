@@ -1545,18 +1545,27 @@ function addTransaction(input) {
     input,
     ({ book, sheet, values, gmail }) => {
       if (gmail) gmailMark_(gmail.sheet, gmail.record, "Started");
+      if (gmail?.combined) return gmailCommitMatch_(book, gmail.context, gmail.combined, values,
+        { ...gmail.record, type: input.type, date: input.date }, gmail.sheet, true);
       const result = appendTransaction_(book, sheet, values, input.type);
       if (gmail) gmailFinish_(book, gmail.sheet, gmail.record, result, true);
       return result;
     },
     () => {
-      const book = book_();
-      return {
-        book,
-        sheet: sheet_(book, input.type),
-        values: transactionValues_(book, input.gmailMessageId ? { ...input, notes: gmailNote_(input.notes) } : input, null, "", true),
-        gmail: input.gmailMessageId ? gmailResolution_(book, input.gmailMessageId) : null,
-      };
+      const book = book_(), values = transactionValues_(book, input.gmailMessageId ? { ...input, notes: gmailNote_(input.notes) } : input, null, "", true),
+        gmail = input.gmailMessageId ? gmailResolution_(book, input.gmailMessageId) : null;
+      if (gmail) {
+        const context = gmailAutomaticContext_(book), c = workspaceConfig_().layout.journal, journal = sheet_(book, input.type);
+        if (context.schedules.length) {
+          context.entries = journal.getRange(c.firstDataRow, 1, journal.getMaxRows() - c.firstDataRow + 1, journalWidth_()).getValues()
+            .map((row, index) => ({ type: input.type, row: c.firstDataRow + index, values: row, date: dateString_(row[c.date - 1], book.getSpreadsheetTimeZone()) }));
+          const combined = gmailAutomaticPlan_(context, { amount: values.amount, date: input.date }, { type: input.type, description: values.description },
+            { method: values.paymentMethod, detail: values.paymentDetail });
+          if (combined?.issue) throw new Error(combined.issue);
+          if (combined) { gmailAutomaticStorage_(book, context); gmail.context = context; gmail.combined = combined; }
+        }
+      }
+      return { book, sheet: sheet_(book, input.type), values, gmail };
     },
   );
 }
@@ -3250,6 +3259,95 @@ function processAutomaticEntries_(book) {
   return errors;
 }
 
+// Exact occurrence matching avoids amount-only guesses and scanning every past due date.
+function automaticOccursOn_(schedule, date) {
+  try {
+    const days = dateSerial_(date) - dateSerial_(schedule.firstDate), recurrence = automaticRecurrence_(schedule.repeatEvery, schedule.repeatUnit);
+    if (days < 0 || (schedule.endDate && date > schedule.endDate)) return false;
+    if (recurrence.repeatUnit === "weeks") return days % (7 * recurrence.repeatEvery) === 0;
+    const [year, month, day] = date.split("-").map(Number), [firstYear, firstMonth, firstDay] = schedule.firstDate.split("-").map(Number),
+      months = (year - firstYear) * 12 + month - firstMonth;
+    return months >= 0 && months % recurrence.repeatEvery === 0 && day === Math.min(firstDay, new Date(Date.UTC(year, month, 0)).getUTCDate());
+  } catch (_) { return false; }
+}
+function gmailAutomaticContext_(book) {
+  const schedules = automaticEntries_(book).filter(record => record.active && !record.deleted),
+    sheet = schedules.length ? book.getSheetByName(workspaceConfig_().automaticRunsSheet) : null;
+  const runs = !sheet || sheet.getLastRow() < 2 ? [] : sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.min(4, sheet.getMaxColumns())).getValues().map((row, index) => ({
+    key: String(row[0]), status: String(row[1]), date: automaticDate_(row[2], book.getSpreadsheetTimeZone()), gmailId: String(row[3] || ""), row: index + 2
+  }));
+  return { schedules, sheet, runs, entries: [] };
+}
+function gmailAutomaticPlan_(context, parsed, match, source) {
+  const schedules = context.schedules.filter(schedule => schedule.type === match.type && normalized_(schedule.description) === normalized_(match.description) &&
+    schedule.amount === parsed.amount && automaticOccursOn_(schedule, parsed.date) &&
+    (!schedule.paymentMethod || !source.method || normalized_(schedule.paymentMethod) === normalized_(source.method)) &&
+    (!schedule.paymentDetail || !source.detail || normalized_(schedule.paymentDetail) === normalized_(source.detail)));
+  if (!schedules.length) return null;
+  if (schedules.length !== 1) return { issue: "More than one automatic schedule matches this alert. Check them before adding a transaction." };
+  const schedule = schedules[0], key = schedule.id + ":" + parsed.date,
+    receipts = context.runs.filter(run => run.key === key || (run.key === schedule.id + ":" + parsed.date.slice(0, 7) && run.date === parsed.date));
+  if (receipts.length > 1) return { issue: "This automatic occurrence has multiple receipts. Check the journal before adding it." };
+  const receipt = receipts[0];
+  if (receipt && (receipt.status !== "Added" || receipt.gmailId)) return { issue: receipt.gmailId
+    ? "This automatic occurrence already has a Gmail alert. Check the original entry before adding another."
+    : "This automatic occurrence has an uncertain result. Check the journal before adding it." };
+  const entries = context.entries.filter(entry => entry.type === match.type && entry.date === parsed.date &&
+    normalized_(entry.values[workspaceConfig_().layout.journal.description - 1]) === normalized_(match.description) &&
+    Number(entry.values[workspaceConfig_().layout.journal.amount - 1]) === parsed.amount);
+  if (receipt && (entries.length !== 1 || !String(entries[0].values[workspaceConfig_().layout.journal.reviewNote - 1] || "").startsWith("Automatic entry:")))
+    return { issue: "The scheduled transaction was removed or changed, or its match is ambiguous. Check it before adding this alert." };
+  if (!receipt && entries.length) return { issue: "A matching transaction already exists. Check it before adding this automatic occurrence." };
+  return { schedule, key, receipt, entry: entries[0] || null };
+}
+function gmailAutomaticStorage_(book, context) {
+  const headers = ["Occurrence", "Status", "Scheduled date", "Gmail message ID"],
+    sheet = context.sheet || automaticStorage_(book, workspaceConfig_().automaticRunsSheet, headers.slice(0, 3));
+  if (sheet.getMaxColumns() < 4) sheet.insertColumnsAfter(sheet.getMaxColumns(), 4 - sheet.getMaxColumns());
+  const actual = sheet.getRange(1, 1, 1, 4).getValues()[0];
+  if (headers.slice(0, 3).some((header, i) => actual[i] !== header) || (actual[3] && actual[3] !== headers[3]) ||
+      (!actual[3] && context.runs.some(run => run.gmailId))) throw new Error("Keep Automatic Entry Runs columns A–D unchanged; column D stores the linked Gmail message ID.");
+  if (!actual[3]) literal_(sheet.getRange(1, 4), headers[3]);
+  context.sheet = sheet;
+  return sheet;
+}
+
+function gmailCommitMatch_(book, context, combined, values, record, gmailSheet, reviewed = false) {
+  const c = workspaceConfig_().layout.journal, type = record.type,
+    automaticSheet = combined ? gmailAutomaticStorage_(book, context) : null;
+  let occurrence = combined?.receipt;
+  if (combined) {
+    if (!occurrence) {
+      const row = automaticSheet.getLastRow() + 1;
+      if (row > automaticSheet.getMaxRows()) automaticSheet.insertRowsAfter(automaticSheet.getMaxRows(), row - automaticSheet.getMaxRows());
+      occurrence = { key: combined.key, status: "Started", date: record.date, gmailId: record.id, row };
+      [occurrence.key, occurrence.status, occurrence.date, occurrence.gmailId].forEach((value, i) => literal_(automaticSheet.getRange(row, i + 1), value));
+      context.runs.push(occurrence);
+    } else literal_(automaticSheet.getRange(occurrence.row, 4), record.id);
+    occurrence.gmailId = record.id;
+    SpreadsheetApp.flush();
+  }
+  const journal = sheet_(book, type), existing = combined?.entry,
+    result = existing ? { ok: true, type, row: existing.row } : appendTransaction_(book, journal, values, type);
+  if (!existing && combined) literal_(journal.getRange(result.row, c.decision), "Pending");
+  if (existing) {
+    if (reviewed) writeTransaction_(journal, existing.row, values, type);
+    else {
+      literal_(journal.getRange(existing.row, c.notes), values.notes);
+      if (existing.values[c.decision - 1] !== "Okay") {
+        if (!existing.values[c.paymentMethod - 1]) literal_(journal.getRange(existing.row, c.paymentMethod), values.paymentMethod);
+        if (!existing.values[c.paymentDetail - 1]) literal_(journal.getRange(existing.row, c.paymentDetail), values.paymentDetail);
+      }
+    }
+  }
+  gmailFinish_(book, gmailSheet, record, result, reviewed, combined ? combined.key : "");
+  if (combined) {
+    literal_(automaticSheet.getRange(occurrence.row, 2), "Added");
+    SpreadsheetApp.flush(); occurrence.status = "Added";
+  }
+  return result;
+}
+
 // Gmail is opt-in and read-only. Only explicit alert sources are scanned; the
 // permanent workbook ledger prevents re-import after deletion or uncertain writes.
 const GMAIL_LEDGER_ = "Gmail Imports";
@@ -3298,8 +3396,8 @@ function gmailMark_(sheet, record, status) {
   SpreadsheetApp.flush();
   record.status = status;
 }
-function gmailFinish_(book, sheet, record, result, reviewed = false) {
-  literal_(sheet_(book, result.type).getRange(result.row, workspaceConfig_().layout.journal.reviewNote), "Gmail import: " + record.id);
+function gmailFinish_(book, sheet, record, result, reviewed = false, occurrence = "") {
+  literal_(sheet_(book, result.type).getRange(result.row, workspaceConfig_().layout.journal.reviewNote), "Gmail import: " + record.id + (occurrence ? "\nAutomatic entry: " + occurrence + "\nFound in Gmail and automatic schedule. One transaction." : ""));
   if (reviewed) literal_(sheet_(book, result.type).getRange(result.row, workspaceConfig_().layout.journal.decision), "Okay");
   SpreadsheetApp.flush();
   gmailMark_(sheet, record, "Imported");
@@ -3453,15 +3551,16 @@ function gmailScan_(revision, trigger = "Manual", input = {}) {
       });
     const receipts = new Map(records.map(record => [record.id, record]));
     reviewIds = new Set(records.filter(record => ["Issue", "Started"].includes(record.status)).map(record => record.id));
-    const transactionKeys = new Set(), importedIds = new Set(), c = workspaceConfig_().layout.journal, dates = new Map();
+    const transactionKeys = new Set(), importedIds = new Set(), c = workspaceConfig_().layout.journal, dates = new Map(), automatic = gmailAutomaticContext_(book);
     const transactionKey = (type, description, amount, date) => JSON.stringify([type, normalized_(description), Number(amount), date]);
     Object.keys(workspaceConfig_().sheets).forEach(type => {
       const journal = sheet_(book, type);
-      journal.getRange(c.firstDataRow, 1, journal.getMaxRows() - c.firstDataRow + 1, journalWidth_()).getValues().forEach(r => {
+      journal.getRange(c.firstDataRow, 1, journal.getMaxRows() - c.firstDataRow + 1, journalWidth_()).getValues().forEach((r, index) => {
+        if (automatic.schedules.length && r[c.description - 1]) automatic.entries.push({ type, row: c.firstDataRow + index, values: r, date: dateString_(r[c.date - 1], book.getSpreadsheetTimeZone(), dates) });
         if (r[c.description - 1]) transactionKeys.add(transactionKey(type, r[c.description - 1], r[c.amount - 1], dateString_(r[c.date - 1], book.getSpreadsheetTimeZone(), dates)));
         const note = String(r[c.reviewNote - 1] || "");
         if (note.startsWith("Gmail import:")) {
-          const messageId = note.slice("Gmail import:".length).trim();
+          const messageId = note.slice("Gmail import:".length).split("\n")[0].trim();
           importedIds.add(messageId);
           if (r[c.decision - 1] !== "Okay") reviewIds.add(messageId);
         }
@@ -3501,6 +3600,8 @@ function gmailScan_(revision, trigger = "Manual", input = {}) {
       if (parsed.currency && parsed.currency !== workspaceConfig_().display.currency) issue = "The alert uses a different currency. Enter the amount in your workbook currency.";
       const matches = mappings.filter(m => normalized_(m.description) === normalized_(parsed.merchant));
       const match = matches.length === 1 ? matches[0] : null;
+      const combined = !issue && match && source ? gmailAutomaticPlan_(automatic, parsed, match, source) : null;
+      if (combined?.issue) issue = combined.issue;
       if (!match && !issue) issue = "Choose a saved description and category for this merchant.";
       if (match?.type === "income") issue = "This debit needs an expense or investment description. Check the transaction.";
       const record = { id: message.id, status: "Issue", received, source: source?.id || "", merchant: parsed.merchant || "", date: parsed.date || "",
@@ -3508,11 +3609,25 @@ function gmailScan_(revision, trigger = "Manual", input = {}) {
       let values;
       if (!issue) {
         try {
-          values = transactionValues_(book, { type: match.type, description: match.description, category: match.category,
-            amount: parsed.amount, date: parsed.date, paymentMethod: match.type === "income" ? "" : source.method,
-            paymentDetail: match.type === "income" ? "" : source.detail, notes: gmailNote_("") }, null, "", true);
-          const duplicate = transactionKeys.has(transactionKey(match.type, match.description, parsed.amount, parsed.date));
-          if (duplicate) record.issue = "A transaction with this date, description and amount already exists. Check before adding another.";
+          if (combined) {
+            const existing = combined.entry?.values, schedule = combined.schedule;
+            const paymentMethod = existing?.[c.paymentMethod - 1] || schedule.paymentMethod || source.method,
+              paymentDetail = existing?.[c.paymentDetail - 1] || schedule.paymentDetail || source.detail;
+            if (existing && ((existing[c.paymentMethod - 1] && normalized_(existing[c.paymentMethod - 1]) !== normalized_(source.method)) ||
+                (existing[c.paymentDetail - 1] && source.detail && normalized_(existing[c.paymentDetail - 1]) !== normalized_(source.detail))))
+              throw new Error("Conflicting payment details");
+            const notes = gmailNote_(existing ? existing[c.notes - 1] : schedule.notes);
+            values = transactionValues_(book, { ...schedule, amount: parsed.amount, date: parsed.date,
+              ...(existing ? { description: existing[c.description - 1], category: existing[c.category - 1], trip: existing[c.trip - 1] } : {}),
+              paymentMethod, paymentDetail, notes }, null, existing?.[c.trip - 1] || "", true);
+            gmailAutomaticStorage_(book, automatic);
+          } else {
+            values = transactionValues_(book, { type: match.type, description: match.description, category: match.category,
+              amount: parsed.amount, date: parsed.date, paymentMethod: match.type === "income" ? "" : source.method,
+              paymentDetail: match.type === "income" ? "" : source.detail, notes: gmailNote_("") }, null, "", true);
+            const duplicate = transactionKeys.has(transactionKey(match.type, match.description, parsed.amount, parsed.date));
+            if (duplicate) record.issue = "A transaction with this date, description and amount already exists. Check before adding another.";
+          }
         } catch (error) { record.issue = "Check the saved description, category and payment details before adding this alert."; }
       }
       if (record.row > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), record.row - sheet.getMaxRows());
@@ -3524,11 +3639,14 @@ function gmailScan_(revision, trigger = "Manual", input = {}) {
       if (!record.issue && values) {
         currentEmail.stage = "Import";
         gmailMark_(sheet, record, "Started");
-        const result = appendTransaction_(book, sheet_(book, match.type), values, match.type);
-        gmailFinish_(book, sheet, record, result);
+        const existing = combined?.entry;
+        gmailCommitMatch_(book, automatic, combined, values, record, sheet);
         transactionKeys.add(transactionKey(match.type, match.description, parsed.amount, parsed.date));
-        run.added++; currentEmail.status = "Added — awaiting review";
-        currentEmail.reason = "Added to cash flow and Review. Choose Okay, edit, or delete in Review.";
+        if (!existing) run.added++;
+        if (existing?.values[c.decision - 1] === "Okay") reviewIds.delete(record.id);
+        currentEmail.status = combined ? "Matched Gmail and automatic schedule" : "Added — awaiting review";
+        currentEmail.reason = combined ? "One transaction records both the Gmail alert and automatic schedule. No second transaction was added for the match."
+          : "Added to cash flow and Review. Choose Okay, edit, or delete in Review.";
       } else {
         run.issues++; currentEmail.status = "Needs details"; currentEmail.reason = record.issue;
       }
