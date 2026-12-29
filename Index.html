@@ -4460,7 +4460,7 @@
           (config.more ? '<p class="notice">More alerts are waiting. Scan now to continue, or let the next daily scan continue.</p>' : '') +
           (config.error ? '<p class="notice warning">' + esc(config.error) + '</p>' : '') +
           '<h3>Saved alert sources</h3>' + (config.sources.length ? config.sources.map((source, i) =>
-            '<article class="reviewitem"><div><h3>' + esc(source.method + ' · ' + (source.detail || (source.last4 ? 'ending ' + source.last4 : 'Interest receipts'))) + '</h3><p>' + esc(source.sender + (source.last4 ? ' · ending ' + source.last4 : '') + ' · ' + source.channel + (source.payee ? ' · payee contains: ' + source.payee : '') + (source.description ? ' · ' + source.description : '')) + '</p></div><div class="reviewactions"><button class="button outline" data-edit-gmail="' + i + '">Edit source</button><button class="button outline" data-remove-gmail="' + i + '">Remove source</button></div></article>').join('') : '<p>No sources yet. Add a bank alert sender and the last four digits of the account/card.</p>') + '</section>';
+            '<article class="reviewitem"><div><h3>' + esc(source.method + ' · ' + (source.detail || (source.last4 ? 'ending ' + source.last4 : 'Interest receipts'))) + '</h3><p>' + esc(source.sender + (source.last4 ? ' · ending ' + source.last4 : '') + ' · ' + source.channel + (source.payee ? ' · payee contains: ' + source.payee : '') + (source.mandate ? ' · mandate ending ' + source.mandate.slice(-6) : '') + (source.description ? ' · ' + source.description : '')) + '</p></div><div class="reviewactions"><button class="button outline" data-edit-gmail="' + i + '">Edit source</button><button class="button outline" data-remove-gmail="' + i + '">Remove source</button></div></article>').join('') : '<p>No sources yet. Add a bank alert sender and the last four digits of the account/card.</p>') + '</section>';
       }
       function openGmailDateScan() {
         const config = state.data.gmailImports, previous = config.manualScan;
@@ -4505,8 +4505,9 @@
           '<div class="field"><label for="gmailChannel">Alert type</label><select id="gmailChannel">' +
           [['card', 'Card'], ['upi', 'UPI'], ['bank', 'Bank account debit'], ['interest', 'Bond interest received']].map(([value, label]) => '<option value="' + value + '"' + ((existing?.channel || 'card') === value ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></div>' +
           '<div class="field full" id="gmailIncomeField" hidden><label for="gmailIncomeDescriptionTrigger">Income description (required)</label><input id="gmailIncomeDescription" type="hidden" value="' + esc(existing?.channel === 'interest' ? existing.description || '' : '') + '"><button type="button" class="transaction-multi-trigger" id="gmailIncomeDescriptionTrigger" aria-haspopup="dialog" aria-describedby="gmailIncomeHelp"><span>Choose an income description</span><span aria-hidden="true">⌄</span></button><small id="gmailIncomeHelp">Add a description under Manage → Descriptions → Income first. Its category will be used for each receipt. Bond names and tax details stay in Notes. These receipts may not show account digits; the selected account is a label, not verification.</small></div>' +
-          '<div class="field full" id="gmailBankRuleField" hidden><label for="gmailBankPayee">Payee contains (optional)</label><input id="gmailBankPayee" maxlength="150" minlength="3" autocomplete="off" spellcheck="false" value="' + esc(existing?.payee || '') + '" aria-describedby="gmailBankHelp"><small id="gmailBankHelp">For example, Example Settlement Services. Only matching bank debits use the description below. Leave blank to keep ordinary merchant matching. Payee text alone does not identify a particular fund.</small></div>' +
-          '<div class="field full" id="gmailBankDescriptionField" hidden><label for="gmailBankDescriptionTrigger">Saved description (required with a payee filter)</label><input id="gmailBankDescription" type="hidden" value="' + esc(existing?.channel === 'bank' ? existing.description || '' : '') + '"><button type="button" class="transaction-multi-trigger" id="gmailBankDescriptionTrigger" aria-haspopup="dialog" aria-describedby="gmailBankDescriptionHelp"><span>Choose a description</span><span aria-hidden="true">⌄</span></button><small id="gmailBankDescriptionHelp">Choose an Expense or Investment description. Its journal and category will be used. Add it in Manage → Descriptions first.</small></div></div><p id="gmailSourceError" class="formerror" role="alert"></p>' +
+          '<div class="field full" id="gmailBankRuleField" hidden><label for="gmailBankPayee">Payee contains (optional)</label><input id="gmailBankPayee" maxlength="150" minlength="3" autocomplete="off" spellcheck="false" value="' + esc(existing?.payee || '') + '" aria-describedby="gmailBankHelp"><small id="gmailBankHelp">For example, Example Settlement Services. Matching bank debits use the description below. Leave both payee and mandate blank to keep ordinary merchant matching. Payee text alone does not identify a particular fund.</small></div>' +
+          '<div class="field full" id="gmailBankMandateField" hidden><label for="gmailBankMandate">Mandate ID (UMRN, optional)</label><input id="gmailBankMandate" type="text" maxlength="80" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" value="' + esc(existing?.mandate || '') + '" aria-describedby="gmailMandateHelp"><small id="gmailMandateHelp">Copy the complete UMRN from the bank debit email (4–80 letters, numbers or hyphens). This matches one mandate exactly, even when amounts change. Use separate rules for different mandates. If you also enter a payee, both must match.</small></div>' +
+          '<div class="field full" id="gmailBankDescriptionField" hidden><label for="gmailBankDescriptionTrigger">Saved description (required with a payee or mandate filter)</label><input id="gmailBankDescription" type="hidden" value="' + esc(existing?.channel === 'bank' ? existing.description || '' : '') + '"><button type="button" class="transaction-multi-trigger" id="gmailBankDescriptionTrigger" aria-haspopup="dialog" aria-describedby="gmailBankDescriptionHelp"><span>Choose a description</span><span aria-hidden="true">⌄</span></button><small id="gmailBankDescriptionHelp">Choose an Expense or Investment description. Its journal and category will be used. Add it in Manage → Descriptions first.</small></div></div><p id="gmailSourceError" class="formerror" role="alert"></p>' +
           '<p>Account/app labels imported transactions; it does not filter which UPI app was used. Leave it blank if the alert does not identify the app.</p>' +
           '<p>Changes apply to future imports. Already recorded transactions stay unchanged.</p>' +
           gmailPermissionMarkup('gmailSource') + '<div class="modal-footer"><button type="button" class="button outline" id="cancelGmailSource">Cancel</button><button class="button" id="saveGmailSource">' + (editing ? 'Save changes' : 'Add source') + '</button></div></form></dialog>');
@@ -4533,7 +4534,10 @@
           $('#gmailLast4Field').hidden = interest; $('#gmailLast4').required = !interest; $('#gmailLast4').disabled = interest;
           $('#gmailIncomeField').hidden = !interest;
           $('#gmailBankRuleField').hidden = !bank; $('#gmailBankPayee').disabled = !bank;
-          $('#gmailBankDescriptionField').hidden = !bank || !$('#gmailBankPayee').value.trim();
+          $('#gmailBankMandateField').hidden = !bank; $('#gmailBankMandate').disabled = !bank;
+          $('#gmailBankMandate').setAttribute('aria-invalid', 'false');
+          $('#gmailBankMandate').setAttribute('aria-describedby', 'gmailMandateHelp');
+          $('#gmailBankDescriptionField').hidden = !bank || !($('#gmailBankPayee').value.trim() || $('#gmailBankMandate').value.trim());
           $('#gmailBankDescriptionTrigger').setAttribute('aria-invalid', 'false');
           $('#gmailBankDescriptionTrigger').setAttribute('aria-describedby', 'gmailBankDescriptionHelp');
           syncSearchableChoice('gmailBankDescription', 'Description');
@@ -4544,6 +4548,7 @@
         };
         $('#gmailChannel').onchange = updateChannel;
         $('#gmailBankPayee').oninput = updateChannel;
+        $('#gmailBankMandate').oninput = updateChannel;
         bindSearchableChoice('gmailBankDescription', 'Description', () => ['expense', 'investment'].flatMap(type =>
           (state.data.mappings[type] || []).map(mapping => mapping.description)));
         $('#gmailBankDescription').onchange = () => {
@@ -4569,16 +4574,23 @@
             $('#gmailIncomeDescriptionTrigger').setAttribute('aria-describedby', 'gmailIncomeHelp gmailSourceError');
             $('#gmailIncomeDescriptionTrigger').focus(); return;
           }
-          const payee = $('#gmailChannel').value === 'bank' ? $('#gmailBankPayee').value.trim() : '';
-          if (payee && !$('#gmailBankDescription').value) {
-            $('#gmailSourceError').textContent = 'Choose a saved expense or investment description for this payee.';
+          const bank = $('#gmailChannel').value === 'bank', payee = bank ? $('#gmailBankPayee').value.trim() : '',
+            mandate = bank ? $('#gmailBankMandate').value.trim().toUpperCase() : '';
+          if (mandate && !/^[A-Z0-9-]{4,80}$/.test(mandate)) {
+            $('#gmailSourceError').textContent = 'Enter the complete mandate ID: 4–80 letters, numbers or hyphens.';
+            $('#gmailBankMandate').setAttribute('aria-invalid', 'true');
+            $('#gmailBankMandate').setAttribute('aria-describedby', 'gmailMandateHelp gmailSourceError');
+            $('#gmailBankMandate').focus(); return;
+          }
+          if ((payee || mandate) && !$('#gmailBankDescription').value) {
+            $('#gmailSourceError').textContent = 'Choose a saved expense or investment description for this bank rule.';
             $('#gmailBankDescriptionTrigger').setAttribute('aria-invalid', 'true');
             $('#gmailBankDescriptionTrigger').setAttribute('aria-describedby', 'gmailBankDescriptionHelp gmailSourceError');
             $('#gmailBankDescriptionTrigger').focus(); return;
           }
           const source = { ...(editing ? { id: existing.id } : {}), method: $("#gmailMethod").value, detail: $("#gmailDetail").value,
             sender: $("#gmailSender").value, last4: interest ? '' : $("#gmailLast4").value, channel: $("#gmailChannel").value,
-            ...(interest ? { description } : payee ? { payee, description: $('#gmailBankDescription').value } : {}) };
+            ...(interest ? { description } : (payee || mandate) ? { ...(payee ? { payee } : {}), ...(mandate ? { mandate } : {}), description: $('#gmailBankDescription').value } : {}) };
           const button = $("#saveGmailSource");
           if (button.disabled) return;
           button.disabled = true;

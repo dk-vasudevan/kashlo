@@ -8791,6 +8791,7 @@ test('Completed bank mandate debits extract transaction amount, masked suffix an
     assert.equal(parsed.issue, ''); assert.equal(parsed.amount, 250.75); assert.equal(parsed.currency, 'INR');
     assert.equal(parsed.date, '2026-11-18'); assert.equal(parsed.last4, '4321'); assert.equal(parsed.channel, 'bank');
     assert.equal(parsed.merchant, 'Example Settlement Services/12345');
+    assert.equal(parsed.mandate, 'EXAMPLEMANDATE0001');
     assert.ok(!parsed.details.includes('EXAMPLEMANDATE0001'));
   }
   for (const text of [fictionalMandateAlert.replace('has been debited', 'will be debited'),
@@ -8856,4 +8857,68 @@ test('Retrying a bank alert after adding a payee mapping resolves its existing r
   assert.equal(f.calls.length, calls); assert.equal(f.api.gmailRecords_(f.book).length, 1);
   assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Imported');
   assert.equal(f.api.getData({ year: 2026 }).transactions.filter(t => t.amount === 250.75).length, 1);
+});
+
+test('Distinct mandates separate investments from the same payee regardless of the debit amount', () => {
+  const f = mandateFixture(), c = f.config.layout.lookup,
+    lookup = f.sheets[f.resolve(f.config.lookupSheets.investment)],
+    category = lookup.getRange(c.firstDataRow, c.category).getValues()[0][0];
+  lookup.getRange(c.firstDataRow + 1, c.description, 1, 2).setValues([['Other sample fund', category]]);
+  const workspace = JSON.parse(f.properties['kashlo:workspace:v1']);
+  const first = { ...f.source, mandate: 'EXAMPLEMANDATE0001' },
+    second = { ...f.source, id: 'other-mandate-source', mandate: 'EXAMPLEMANDATE0002', description: 'Other sample fund' };
+  delete first.payee; delete second.payee;
+  workspace.gmailImports.sources = [first, second, f.source]; // Exact mandates override this broad payee rule.
+  f.properties['kashlo:workspace:v1'] = JSON.stringify(workspace);
+  f.messages.push(gmailAlert(fictionalMandateAlert.replace('EXAMPLEMANDATE0001', 'examplemandate0002'), { id: 'other-fund-message' }),
+    gmailAlert(fictionalMandateAlert.replace('250.75', '75.25'), { id: 'changed-amount-message' }));
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const entries = f.api.getData({ year: 2026 }).transactions.filter(t => t.type === 'investment');
+  assert.equal(entries.length, 3);
+  assert.equal(entries.filter(t => t.description === 'Sample fund').length, 2);
+  assert.equal(entries.find(t => t.description === 'Other sample fund').amount, 250.75);
+  assert.ok(entries.some(t => t.description === 'Sample fund' && t.amount === 75.25));
+  assert.ok(entries.every(t => !t.notes.includes('EXAMPLEMANDATE')));
+});
+test('Mandate filters require every supplied condition and never partially match an ID', () => {
+  for (const mismatch of [{ mandate: 'EXAMPLEMANDATE000' }, { mandate: 'EXAMPLEMANDATE0001', payee: 'Different payee' }]) {
+    const f = mandateFixture(), workspace = JSON.parse(f.properties['kashlo:workspace:v1']);
+    workspace.gmailImports.sources = [{ ...f.source, ...mismatch }];
+    f.properties['kashlo:workspace:v1'] = JSON.stringify(workspace);
+    f.api.scanGmailImports({ workspaceRevision: 1 });
+    assert.equal(f.api.gmailRecords_(f.book).length, 0);
+    assert.equal(f.api.getData({ year: 2026 }).transactions.filter(t => t.amount === 250.75).length, 0);
+  }
+  const f = mandateFixture(), workspace = JSON.parse(f.properties['kashlo:workspace:v1']);
+  workspace.gmailImports.sources[0].mandate = 'EXAMPLEMANDATE0001';
+  f.properties['kashlo:workspace:v1'] = JSON.stringify(workspace);
+  f.messages[0] = gmailAlert('An unfamiliar bank alert without reliable transaction details.');
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Issue');
+});
+test('Mandate source settings normalize exact identifiers and reject invalid or duplicate rules', () => {
+  const f = mandateFixture(), first = { ...f.source, payee: '', mandate: 'examplemandate0001' },
+    input = { requestId: 'mandate_rules_settings', workspaceRevision: 1, version: 1, enabled: true, startDate: '2026-11-01',
+      sources: [first, { ...first, id: undefined, mandate: 'EXAMPLEMANDATE0002' }] };
+  f.api.saveGmailImports(input);
+  const saved = f.api.gmailSettings_().sources;
+  assert.equal(saved.length, 2); assert.equal(saved[0].mandate, 'EXAMPLEMANDATE0001'); assert.equal(saved[0].payee, undefined);
+  for (const [i, mandate] of ['abc', 'ABC DEF', 'A'.repeat(81), 'ABC.*'].entries())
+    assert.throws(() => f.api.saveGmailImports({ ...input, version: 2, requestId: 'bad_mandate_' + i,
+      sources: [{ ...first, mandate }] }), /complete mandate ID/);
+  assert.throws(() => f.api.saveGmailImports({ ...input, version: 2, requestId: 'duplicate_mandate_rules',
+    sources: [first, { ...first, id: undefined, mandate: 'EXAMPLEMANDATE0001' }] }), /one alert source/);
+});
+test('Overlapping mandate rules remain in Review and retry can use a newly configured mandate', () => {
+  const f = mandateFixture(), workspace = JSON.parse(f.properties['kashlo:workspace:v1']);
+  workspace.gmailImports.sources = [{ ...f.source, mandate: 'EXAMPLEMANDATE0001' },
+    { ...f.source, id: 'overlapping-mandate', payee: 'Settlement Services', mandate: 'EXAMPLEMANDATE0001' }];
+  f.properties['kashlo:workspace:v1'] = JSON.stringify(workspace);
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.match(f.api.gmailRecords_(f.book)[0].issue, /more than one source/);
+  workspace.gmailImports.sources = [workspace.gmailImports.sources[0]];
+  f.properties['kashlo:workspace:v1'] = JSON.stringify(workspace);
+  f.api.scanGmailImports({ workspaceRevision: 1, messageId: 'fictionalmail01' });
+  assert.equal(f.api.gmailRecords_(f.book).length, 1);
+  assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Imported');
 });

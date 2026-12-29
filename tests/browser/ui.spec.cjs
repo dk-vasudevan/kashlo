@@ -1939,6 +1939,61 @@ test('Editing a bank rule prefills its mapping and clearing the payee removes th
   expect(call.args.sources[0].payee).toBeUndefined(); expect(call.args.sources[0].description).toBeUndefined();
 });
 
+test('A mandate-only source requires a saved description and submits its full normalized ID', async ({ page }) => {
+  await navigate(page, 'payments'); await page.locator('[data-manage="gmail"]').click();
+  await page.locator('#addGmailSource').click();
+  await page.locator('#gmailMethod').selectOption('Bank transfer');
+  await page.locator('#gmailSender').fill('alerts@example.test');
+  await page.locator('#gmailLast4').fill('4321');
+  await page.locator('#gmailChannel').selectOption('bank');
+  await expect(page.locator('#gmailBankMandate')).toBeVisible();
+  await expect(page.locator('#gmailBankDescriptionField')).toBeHidden();
+  await page.locator('#gmailBankMandate').fill('abc');
+  await page.locator('#saveGmailSource').click();
+  await expect(page.locator('#gmailBankMandate')).toBeFocused();
+  await expect(page.locator('#gmailBankMandate')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('#gmailSourceError')).toContainText('Enter the complete mandate ID');
+  expect(await page.evaluate(() => __calls.some(c => c.method === 'saveGmailImports'))).toBe(false);
+  await page.locator('#gmailBankMandate').fill('example-mandate-0001');
+  await expect(page.locator('#gmailBankMandate')).toHaveAttribute('aria-invalid', 'false');
+  await page.locator('#saveGmailSource').click();
+  await expect(page.locator('#gmailBankDescriptionTrigger')).toBeFocused();
+  await page.locator('#gmailBankDescriptionTrigger').click();
+  await page.getByRole('radio', { name: 'Sample fund', exact: true }).check();
+  await page.locator('#choiceCancel').click();
+  await expect(page.locator('#gmailBankMandate')).toHaveValue('example-mandate-0001');
+  await page.locator('#gmailBankDescriptionTrigger').click();
+  await page.getByRole('radio', { name: 'Sample fund', exact: true }).check();
+  await page.locator('#choiceApply').click();
+  await page.locator('#saveGmailSource').click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'saveGmailImports').length)).toBe(1);
+  const call = await page.evaluate(() => __calls.find(c => c.method === 'saveGmailImports'));
+  expect(call.args.sources[0]).toMatchObject({ channel: 'bank', mandate: 'EXAMPLE-MANDATE-0001', description: 'Sample fund' });
+  expect(call.args.sources[0].payee).toBeUndefined();
+});
+test('Editing a mandate preserves its form across alert types and clearing it removes the override', async ({ page }) => {
+  await page.evaluate(() => {
+    state.data.gmailImports = { sources: [{ id: 'sample-mandate-rule', method: 'Bank transfer', detail: '', sender: 'alerts@example.test',
+      last4: '4321', channel: 'bank', mandate: 'EXAMPLEMANDATE0001', description: 'Sample fund' }], enabled: false, version: 1 };
+  });
+  await navigate(page, 'payments'); await page.locator('[data-manage="gmail"]').click();
+  await expect(page.locator('#content')).toContainText('mandate ending TE0001');
+  await page.locator('[data-edit-gmail="0"]').click();
+  await expect(page.locator('#gmailBankMandate')).toHaveValue('EXAMPLEMANDATE0001');
+  await expect(page.locator('#gmailBankDescriptionTrigger')).toContainText('Sample fund');
+  await page.locator('#gmailChannel').selectOption('upi');
+  await expect(page.locator('#gmailBankMandate')).toBeHidden();
+  await expect(page.locator('#gmailBankMandate')).toBeDisabled();
+  await page.locator('#gmailChannel').selectOption('bank');
+  await expect(page.locator('#gmailBankMandate')).toHaveValue('EXAMPLEMANDATE0001');
+  await page.locator('#gmailBankMandate').fill('');
+  await expect(page.locator('#gmailBankDescriptionField')).toBeHidden();
+  await page.locator('#saveGmailSource').click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'saveGmailImports').length)).toBe(1);
+  const call = await page.evaluate(() => __calls.find(c => c.method === 'saveGmailImports'));
+  expect(call.args.sources[0].mandate).toBeUndefined(); expect(call.args.sources[0].description).toBeUndefined();
+});
+
 for (const issue of ['Automatic entry awaiting review', 'Gmail import awaiting review']) {
   test(`Review deletion opens confirmation for ${issue} without a duplicate flag`, async ({ page }) => {
     await page.evaluate(({ issue }) => {
