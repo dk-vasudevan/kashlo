@@ -5449,6 +5449,8 @@
           )
           .map(({ entry }) => entry);
       }
+      const pendingAutomaticReview = entry => (entry?.issues || []).some(issue =>
+        ["Automatic entry awaiting review", "Gmail import awaiting review"].includes(issue));
       const pendingReviewDuplicate = entry => !!entry.duplicateGroup && entry.decision !== "Okay" &&
         (entry.issues || []).some(issue => /duplicate/i.test(issue));
       function reviewIssueHelp(issue) {
@@ -5479,7 +5481,7 @@
         });
         // A row with another issue may also be shown inside a pending duplicate group.
         const grouped = new Set([...groups.values()].flat().map(entry => entry.type + ':' + entry.row));
-        const automatic = corrections.filter(entry => !grouped.has(entry.type + ":" + entry.row) && entry.issues.some(issue => ["Automatic entry awaiting review", "Gmail import awaiting review"].includes(issue)));
+        const automatic = corrections.filter(entry => !grouped.has(entry.type + ":" + entry.row) && pendingAutomaticReview(entry));
         return { automatic, groups: [...groups.values()].map(entries => entries.slice().sort((a,b) => a.row - b.row)),
           corrections: corrections.filter(entry => !grouped.has(entry.type + ':' + entry.row) && !automatic.includes(entry)) };
       }
@@ -5503,7 +5505,7 @@
             (t.reviewNote ? '<p>Review note: ' + esc(t.reviewNote) + '</p>' : '') +
             (context ? '<p>Shown for comparison with the entries needing review.</p>' : '') +
             '</div>' + (context ? '' : '<div class="reviewactions">' +
-              ((t.issues || []).some(issue => ["Automatic entry awaiting review", "Gmail import awaiting review"].includes(issue)) ? '<button class="button light" data-auto-okay="' + i + '">✓ Okay</button><button class="button outline" data-delete="' + i + '">Delete transaction</button>' : '') + '<button class="button outline" data-correct="' + i + '">Correct transaction</button>' +
+              (pendingAutomaticReview(t) ? '<button class="button light" data-auto-okay="' + i + '">✓ Okay</button><button class="button outline" data-delete="' + i + '">Delete transaction</button>' : '') + '<button class="button outline" data-correct="' + i + '">Correct transaction</button>' +
               (duplicate && deletable && pendingReviewDuplicate(t) ? '<button class="button danger" data-delete="' + i + '">Delete duplicate</button>' : '') + '</div>') + '</article>';
         };
         const queueIsClear = loaded() && !flagged.length;
@@ -6077,7 +6079,7 @@
         document.querySelectorAll("[data-delete]").forEach((button) => {
           button.onclick = () => {
             const entry = flagged[Number(button.dataset.delete)];
-            if (!state.saveBusy && entry && pendingReviewDuplicate(entry)) openDelete(entry);
+            if (!state.saveBusy && entry && (pendingReviewDuplicate(entry) || pendingAutomaticReview(entry))) openDelete(entry);
           };
         });
         document.querySelectorAll(".group-status").forEach(select => {

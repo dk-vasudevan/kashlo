@@ -1890,3 +1890,31 @@ test('Editing an interest source preserves its description and alert type when t
   await expect(page.locator('#gmailLast4')).toBeVisible(); await expect(page.locator('#gmailLast4')).toBeEnabled();
   await expect(page.locator('#gmailIncomeField')).toBeHidden();
 });
+
+for (const issue of ['Automatic entry awaiting review', 'Gmail import awaiting review']) {
+  test(`Review deletion opens confirmation for ${issue} without a duplicate flag`, async ({ page }) => {
+    await page.evaluate(({ issue }) => {
+      const entry = __snapshot.transactions[5];
+      entry.issues = [issue]; entry.duplicateGroup = ''; entry.decision = 'Pending';
+      entry.description = 'Sample scheduled fuel'; entry.amount = 110;
+      entry.reviewNote = issue.startsWith('Gmail') ? 'Gmail import: fictional-message' : 'Automatic entry: Sample scheduled fuel';
+      state.data.transactions = structuredClone(__snapshot.transactions);
+    }, { issue });
+    await navigate(page, 'review');
+    const remove = page.getByRole('button', { name: 'Delete transaction', exact: true });
+    await remove.click();
+    await expect(page.getByRole('dialog', { name: 'Delete this transaction?' })).toBeVisible();
+    await expect(page.locator('#cancelDelete')).toBeFocused();
+    await expect(page.locator('dialog:modal')).toContainText('Sample scheduled fuel');
+    await expect(page.locator('dialog:modal')).toContainText('row 7');
+    expect(await page.evaluate(() => __calls.some(call => call.method === 'deleteTransaction'))).toBe(false);
+    await page.locator('#cancelDelete').click();
+    await expect(remove).toBeFocused();
+    await remove.press('Enter');
+    await page.locator('#confirmDelete').click();
+    await expect.poll(() => page.evaluate(() => __calls.filter(call => call.method === 'deleteTransaction').length)).toBe(1);
+    const call = await page.evaluate(() => __calls.find(call => call.method === 'deleteTransaction'));
+    expect(call.args).toMatchObject({ type: 'expense', row: 7, fingerprint: 'fictional-5', confirmed: true });
+    await expect(page.locator('dialog:modal')).toHaveCount(0);
+  });
+}
