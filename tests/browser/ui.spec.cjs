@@ -1891,6 +1891,54 @@ test('Editing an interest source preserves its description and alert type when t
   await expect(page.locator('#gmailIncomeField')).toBeHidden();
 });
 
+test('Bank payee rules use a searchable debit description and preserve the form when cancelled', async ({ page }) => {
+  await navigate(page, 'payments'); await page.locator('[data-manage="gmail"]').click();
+  await page.locator('#addGmailSource').click();
+  await page.locator('#gmailMethod').selectOption('Bank transfer');
+  await page.locator('#gmailSender').fill('alerts@example.test');
+  await page.locator('#gmailLast4').fill('4321');
+  await page.locator('#gmailChannel').selectOption('bank');
+  await expect(page.locator('#gmailBankDescriptionField')).toBeHidden();
+  await page.locator('#gmailBankPayee').fill('Example Settlement');
+  await page.locator('#saveGmailSource').click();
+  await expect(page.locator('#gmailBankDescriptionTrigger')).toBeFocused();
+  await expect(page.locator('#gmailSourceError')).toContainText('Choose a saved expense or investment description');
+  await page.locator('#gmailBankDescriptionTrigger').click();
+  await expect(page.getByRole('radio', { name: 'Sample salary', exact: true })).toHaveCount(0);
+  await page.getByRole('radio', { name: 'Sample fund', exact: true }).check();
+  await page.locator('#choiceCancel').click();
+  await expect(page.locator('#gmailBankDescription')).toHaveValue('');
+  await expect(page.locator('#gmailBankPayee')).toHaveValue('Example Settlement');
+  await page.locator('#gmailBankDescriptionTrigger').click();
+  await page.getByRole('radio', { name: 'Sample fund', exact: true }).check();
+  await page.locator('#choiceApply').click();
+  await page.locator('#saveGmailSource').click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'saveGmailImports').length)).toBe(1);
+  const call = await page.evaluate(() => __calls.find(c => c.method === 'saveGmailImports'));
+  expect(call.args.sources[0]).toMatchObject({ channel: 'bank', last4: '4321', payee: 'Example Settlement', description: 'Sample fund' });
+});
+test('Editing a bank rule prefills its mapping and clearing the payee removes the override', async ({ page }) => {
+  await page.evaluate(() => {
+    state.data.gmailImports = { sources: [{ id: 'sample-bank-rule', method: 'Bank transfer', detail: '', sender: 'alerts@example.test',
+      last4: '4321', channel: 'bank', payee: 'Example Settlement', description: 'Sample fund' }], enabled: false, version: 1 };
+  });
+  await navigate(page, 'payments'); await page.locator('[data-manage="gmail"]').click();
+  await page.locator('[data-edit-gmail="0"]').click();
+  await expect(page.locator('#gmailBankDescriptionTrigger')).toContainText('Sample fund');
+  await expect(page.locator('#gmailBankPayee')).toHaveValue('Example Settlement');
+  await page.locator('#gmailChannel').selectOption('interest');
+  await expect(page.locator('#gmailBankPayee')).toBeDisabled();
+  await expect(page.locator('#gmailBankRuleField')).toBeHidden();
+  await page.locator('#gmailChannel').selectOption('bank');
+  await page.locator('#gmailBankPayee').fill('');
+  await expect(page.locator('#gmailBankDescriptionField')).toBeHidden();
+  await page.locator('#saveGmailSource').click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'saveGmailImports').length)).toBe(1);
+  const call = await page.evaluate(() => __calls.find(c => c.method === 'saveGmailImports'));
+  expect(call.args.sources[0].id).toBe('sample-bank-rule');
+  expect(call.args.sources[0].payee).toBeUndefined(); expect(call.args.sources[0].description).toBeUndefined();
+});
+
 for (const issue of ['Automatic entry awaiting review', 'Gmail import awaiting review']) {
   test(`Review deletion opens confirmation for ${issue} without a duplicate flag`, async ({ page }) => {
     await page.evaluate(({ issue }) => {

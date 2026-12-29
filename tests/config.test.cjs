@@ -8772,3 +8772,88 @@ test('Clearly labelled upcoming instalment reminders are skipped without creatin
   assert.equal(f.api.gmailRecords_(f.book).length, 0);
   assert.equal(f.api.gmailSnapshot_(f.book).issueCount, 0);
 });
+
+const fictionalMandateAlert = 'Rs.250.75 has been debited from Example Bank Account Number XXXXXX4321 towards Example Settlement Services/12345 with UMRN EXAMPLEMANDATE0001 on 18-Nov-2026.';
+function mandateFixture(sources) {
+  const f = gmailFixture(), source = { ...f.source, channel: 'bank', method: 'Bank transfer', detail: '',
+    payee: 'Example Settlement', description: 'Sample fund' };
+  const workspace = JSON.parse(f.properties['kashlo:workspace:v1']);
+  workspace.gmailImports.sources = sources || [source];
+  f.properties['kashlo:workspace:v1'] = JSON.stringify(workspace);
+  f.messages[0] = gmailAlert(fictionalMandateAlert);
+  return { ...f, source };
+}
+test('Completed bank mandate debits extract transaction amount, masked suffix and explicit date', () => {
+  const f = mandateFixture();
+  for (const text of [fictionalMandateAlert, fictionalMandateAlert.replace('Rs.', 'INR ').replace('Example Bank', 'Other Sample Bank'),
+    fictionalMandateAlert.replace('Rs.', '₹').replace('18-Nov-2026', '18/11/26')]) {
+    const parsed = f.api.gmailParse_(gmailAlert(text));
+    assert.equal(parsed.issue, ''); assert.equal(parsed.amount, 250.75); assert.equal(parsed.currency, 'INR');
+    assert.equal(parsed.date, '2026-11-18'); assert.equal(parsed.last4, '4321'); assert.equal(parsed.channel, 'bank');
+    assert.equal(parsed.merchant, 'Example Settlement Services/12345');
+    assert.ok(!parsed.details.includes('EXAMPLEMANDATE0001'));
+  }
+  for (const text of [fictionalMandateAlert.replace('has been debited', 'will be debited'),
+    fictionalMandateAlert.replace('18-Nov-2026', '31-Nov-2026'), fictionalMandateAlert.replace('250.75', '0'),
+    fictionalMandateAlert.replace('250.75', '1,2'), fictionalMandateAlert.replace('XXXXXX4321', '1234564321'),
+    fictionalMandateAlert + '\n' + fictionalMandateAlert, 'Your deposit will be liquidated towards Sweep-In debit.'])
+    assert.ok(f.api.gmailParse_(gmailAlert(text)).issue);
+  const spoof = gmailAlert(fictionalMandateAlert); spoof.payload.headers[1].value = 'mx.google.com; dmarc=fail header.from=example.test';
+  assert.match(f.api.gmailParse_(spoof).issue, /authenticated/);
+});
+test('Configurable payee mappings choose the saved journal and duplicate emails never add twice', () => {
+  for (const [description, type] of [['Sample fund', 'investment'], ['Sample appliance', 'expense']]) {
+    const f = mandateFixture(), workspace = JSON.parse(f.properties['kashlo:workspace:v1']);
+    workspace.gmailImports.sources[0].description = description;
+    workspace.gmailImports.sources[0].payee = 'example   SETTLEMENT';
+    f.properties['kashlo:workspace:v1'] = JSON.stringify(workspace);
+    f.messages.push(gmailAlert(fictionalMandateAlert, { id: 'fictional-bank-copy' }));
+    f.api.scanGmailImports({ workspaceRevision: 1 });
+    const entries = f.api.getData({ year: 2026 }).transactions.filter(t => t.amount === 250.75);
+    assert.equal(entries.length, 1); assert.equal(entries[0].type, type); assert.equal(entries[0].description, description);
+    assert.equal(entries[0].date, '2026-11-18'); assert.match(entries[0].notes, /Bank mandate debit to: Example Settlement/);
+    assert.ok(entries[0].issues.includes('Gmail import awaiting review'));
+    assert.match(f.api.gmailSnapshot_(f.book).issues[0].issue, /already exists/);
+  }
+});
+test('Specific payee rules beat generic bank sources while ambiguous or missing mappings need Review', () => {
+  const f = mandateFixture(), generic = { ...f.source, id: 'generic-bank' };
+  delete generic.payee; delete generic.description;
+  const workspace = JSON.parse(f.properties['kashlo:workspace:v1']);
+  workspace.gmailImports.sources.push(generic); f.properties['kashlo:workspace:v1'] = JSON.stringify(workspace);
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Imported');
+  for (const overlapping of [true, false]) {
+    const g = mandateFixture(), record = JSON.parse(g.properties['kashlo:workspace:v1']);
+    if (overlapping) record.gmailImports.sources.push({ ...g.source, id: 'overlapping-rule', payee: 'Settlement Services' });
+    else record.gmailImports.sources[0].description = 'Removed description';
+    g.properties['kashlo:workspace:v1'] = JSON.stringify(record);
+    g.api.scanGmailImports({ workspaceRevision: 1 });
+    assert.equal(g.api.gmailRecords_(g.book)[0].status, 'Issue');
+    assert.equal(g.api.getData({ year: 2026 }).transactions.filter(t => t.amount === 250.75).length, 0);
+  }
+});
+test('Bank source settings allow distinct payees and validate a saved debit description', () => {
+  const f = mandateFixture(), input = { requestId: 'bank_rules_settings', workspaceRevision: 1, version: 1, enabled: true,
+    startDate: '2026-11-01', sources: [f.source, { ...f.source, id: undefined, payee: 'Other Sample Payee' }] };
+  f.api.saveGmailImports(input);
+  assert.equal(f.api.gmailSettings_().sources.length, 2);
+  for (const [index, changes] of [{ description: '' }, { description: 'Sample salary' }, { payee: '' }, { payee: 'ab' }].entries())
+    assert.throws(() => f.api.saveGmailImports({ ...input, requestId: 'invalid_bank_' + index, version: 2,
+      sources: [{ ...f.source, ...changes }] }));
+  assert.throws(() => f.api.saveGmailImports({ ...input, requestId: 'duplicate_payee', version: 2,
+    sources: [f.source, { ...f.source, id: undefined, payee: 'example   SETTLEMENT' }] }), /one alert source/);
+});
+test('Retrying a bank alert after adding a payee mapping resolves its existing receipt once', () => {
+  const f = mandateFixture(), workspace = JSON.parse(f.properties['kashlo:workspace:v1']);
+  delete workspace.gmailImports.sources[0].payee; delete workspace.gmailImports.sources[0].description;
+  f.properties['kashlo:workspace:v1'] = JSON.stringify(workspace);
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Issue');
+  workspace.gmailImports.sources = [f.source]; f.properties['kashlo:workspace:v1'] = JSON.stringify(workspace);
+  const calls = f.calls.length;
+  f.api.scanGmailImports({ workspaceRevision: 1, messageId: 'fictionalmail01' });
+  assert.equal(f.calls.length, calls); assert.equal(f.api.gmailRecords_(f.book).length, 1);
+  assert.equal(f.api.gmailRecords_(f.book)[0].status, 'Imported');
+  assert.equal(f.api.getData({ year: 2026 }).transactions.filter(t => t.amount === 250.75).length, 1);
+});
