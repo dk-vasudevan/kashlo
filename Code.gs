@@ -3386,6 +3386,12 @@ function gmailNote_(notes) {
   const marker = "Added automatically from Gmail.", text = String(notes || "").trim();
   return text.includes(marker) ? text : (text ? text + "\n" : "") + marker;
 }
+function gmailImportNotes_(parsed, source, existing = "") {
+  let notes = gmailNote_(existing);
+  if (parsed.details) notes += "\n" + parsed.details;
+  if (parsed.direction === "credit" && source) notes += "\nReceived via " + source.method + (source.detail ? " · " + source.detail : "") + " (configured label)";
+  return notes;
+}
 function gmailResolution_(book, id) {
   const record = gmailRecords_(book).find(r => r.id === id);
   if (!record || record.status !== "Issue") throw new Error("This import is no longer awaiting correction. Refresh Review.");
@@ -3447,10 +3453,10 @@ function saveGmailImports(input) {
       if (!source || typeof source !== "object" || Array.isArray(source)) throw new Error("Choose a valid alert source.");
       const sender = String(source.sender || "").trim().toLowerCase(), last4 = String(source.last4 || ""),
         method = String(source.method || ""), detail = String(source.detail || ""), channel = source.channel;
-      if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(sender) || sender.length > 160 || !/^\d{4}$/.test(last4) ||
-          !["card", "upi", "bank"].includes(channel) || !Object.prototype.hasOwnProperty.call(options, method) ||
+      if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(sender) || sender.length > 160 || !(channel === "interest" ? last4 === "" : /^\d{4}$/.test(last4)) ||
+          !["card", "upi", "bank", "interest"].includes(channel) || !Object.prototype.hasOwnProperty.call(options, method) ||
           (detail && !options[method].includes(detail)))
-        throw new Error("Choose a payment method, a valid alert sender, the last four digits, and an alert type. Select a saved account/app or leave it blank.");
+        throw new Error("Choose a payment method, a valid alert sender and alert type. Card, UPI and Bank alerts require the last four digits; interest receipts use no suffix. Select a saved account/app or leave it blank.");
       const key = sender + ":" + last4 + ":" + channel;
       if (seen.has(key)) throw new Error("Use one alert source for each sender, last four digits and alert type. Edit the existing source instead.");
       seen.add(key);
@@ -3460,6 +3466,14 @@ function saveGmailImports(input) {
       const id = existing?.id || Utilities.getUuid();
       if (seenIds.has(id)) throw new Error("An alert source cannot appear twice. Refresh before saving.");
       seenIds.add(id);
+      if (channel === "interest") {
+        const description = String(source.description || "").trim(), c = workspaceConfig_().layout.lookup,
+          lookup = requiredSheet_(book, workspaceConfig_().lookupSheets.income), rows = mappingRows_(lookup, [c.categoryOptions]),
+          mapping = rows.find(row => normalized_(row[c.description - 1]) === normalized_(description));
+        if (!mapping || !lookupCategories_(lookup, "income", rows).includes(String(mapping[c.category - 1])))
+          throw new Error("Choose a saved income description with a valid category for interest receipts.");
+        return { id, sender, last4, channel, method, detail, description: String(mapping[c.description - 1]) };
+      }
       return { id, sender, last4, channel, method, detail };
     });
     dateSerial_(input.startDate);
@@ -3587,7 +3601,9 @@ function gmailScan_(revision, trigger = "Manual", input = {}) {
       if (!retry && (received < startDate || (range && received > input.endDate))) {
         skip(range ? "Received outside the selected date range." : "Received before the chosen import start date."); continue;
       }
-      const parsed = gmailParse_(email), candidates = settings.sources.filter(s => s.sender === parsed.sender &&
+      const parsed = gmailParse_(email);
+      if (parsed.ignore) { skip("Upcoming instalment reminder, not a completed transaction."); continue; }
+      const candidates = settings.sources.filter(s => s.sender === parsed.sender &&
         (!parsed.last4 || s.last4 === parsed.last4) && (!parsed.channel || s.channel === parsed.channel));
       currentEmail.merchant = parsed.merchant || "";
       if (!candidates.length && !retry) { skip("Does not match an enabled sender, account suffix and alert type."); continue; }
@@ -3598,12 +3614,15 @@ function gmailScan_(revision, trigger = "Manual", input = {}) {
           (source.detail && !options[source.method].includes(source.detail)))) issue = "The selected payment method or account/app was removed. Edit the alert source or choose another one.";
       if (parsed.date && parsed.date > Utilities.formatDate(new Date(Number(email.internalDate) + 86400000), book.getSpreadsheetTimeZone(), "yyyy-MM-dd")) issue = "The transaction date is in the future. Check the original alert.";
       if (parsed.currency && parsed.currency !== workspaceConfig_().display.currency) issue = "The alert uses a different currency. Enter the amount in your workbook currency.";
-      const matches = mappings.filter(m => normalized_(m.description) === normalized_(parsed.merchant));
+      const matches = mappings.filter(m => source?.channel === "interest"
+        ? m.type === "income" && normalized_(m.description) === normalized_(source.description)
+        : normalized_(m.description) === normalized_(parsed.merchant));
       const match = matches.length === 1 ? matches[0] : null;
       const combined = !issue && match && source ? gmailAutomaticPlan_(automatic, parsed, match, source) : null;
       if (combined?.issue) issue = combined.issue;
       if (!match && !issue) issue = "Choose a saved description and category for this merchant.";
-      if (match?.type === "income") issue = "This debit needs an expense or investment description. Check the transaction.";
+      if (match?.type === "income" && parsed.direction !== "credit") issue = "This debit needs an expense or investment description. Check the transaction.";
+      if (parsed.direction === "credit" && match && match.type !== "income") issue = "Choose an income description for this interest receipt.";
       const record = { id: message.id, status: "Issue", received, source: source?.id || "", merchant: parsed.merchant || "", date: parsed.date || "",
         amount: parsed.amount || "", currency: parsed.currency || "", issue, description: match?.description || "", type: match?.type || "", row: retryRecord?.row || sheet.getLastRow() + 1 };
       let values;
@@ -3616,15 +3635,15 @@ function gmailScan_(revision, trigger = "Manual", input = {}) {
             if (existing && ((existing[c.paymentMethod - 1] && normalized_(existing[c.paymentMethod - 1]) !== normalized_(source.method)) ||
                 (existing[c.paymentDetail - 1] && source.detail && normalized_(existing[c.paymentDetail - 1]) !== normalized_(source.detail))))
               throw new Error("Conflicting payment details");
-            const notes = gmailNote_(existing ? existing[c.notes - 1] : schedule.notes);
+            const notes = gmailImportNotes_(parsed, source, existing ? existing[c.notes - 1] : schedule.notes);
             values = transactionValues_(book, { ...schedule, amount: parsed.amount, date: parsed.date,
               ...(existing ? { description: existing[c.description - 1], category: existing[c.category - 1], trip: existing[c.trip - 1] } : {}),
-              paymentMethod, paymentDetail, notes }, null, existing?.[c.trip - 1] || "", true);
+              paymentMethod: match.type === "income" ? "" : paymentMethod, paymentDetail: match.type === "income" ? "" : paymentDetail, notes }, null, existing?.[c.trip - 1] || "", true);
             gmailAutomaticStorage_(book, automatic);
           } else {
             values = transactionValues_(book, { type: match.type, description: match.description, category: match.category,
               amount: parsed.amount, date: parsed.date, paymentMethod: match.type === "income" ? "" : source.method,
-              paymentDetail: match.type === "income" ? "" : source.detail, notes: gmailNote_("") }, null, "", true);
+              paymentDetail: match.type === "income" ? "" : source.detail, notes: gmailImportNotes_(parsed, source) }, null, "", true);
             const duplicate = transactionKeys.has(transactionKey(match.type, match.description, parsed.amount, parsed.date));
             if (duplicate) record.issue = "A transaction with this date, description and amount already exists. Check before adding another.";
           }
@@ -3730,6 +3749,27 @@ function gmailAlertDate_(text) {
     date = year + "-" + (match[2] || match[5]).padStart(2, "0") + "-" + (match[3] || match[4]).padStart(2, "0");
   try { dateSerial_(date); return date; } catch (error) { return ""; }
 }
+// Recognize confirmed bond-interest receipts by field labels, not a provider or account name.
+function gmailInterestReceipt_(text) {
+  const amountText = "([0-9,]+(?:\\.[0-9]{1,2})?)";
+  const one = pattern => { const matches = [...text.matchAll(pattern)]; return matches.length === 1 ? matches[0] : null; };
+  const net = one(new RegExp("(?:₹|INR|Rs\\.?)\\s*" + amountText + "\\s+Interest credited to your (?:Demat[- ]linked )?bank account\\.", "gi")),
+    gross = one(new RegExp("Interest amount\\s*\\(\\s*Pre[- ]TDS\\s*\\)\\s*(?:₹|INR|Rs\\.?)\\s*" + amountText + "(?=\\s|$)", "gi")),
+    tax = one(new RegExp("TDS deducted\\s*(?:₹|INR|Rs\\.?)\\s*" + amountText + "(?=\\s|$)", "gi")),
+    bond = one(/(?:^|\n)\s*Bond:\s*([^\n]+)/gi), payout = one(/(?:^|\n)\s*Payout Date:\s*(\d{1,2})-([A-Za-z]{3})-(\d{4})\b/gi);
+  if (!net || !gross || !tax || !bond || !payout) return null;
+  const number = value => /^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d{1,2})?$/.test(value) ? Number(value.replace(/,/g, "")) : NaN;
+  const amount = number(net[1]), beforeTax = number(gross[1]), deducted = number(tax[1]), issuer = bond[1].trim(),
+    month = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(payout[2].toLowerCase()) + 1,
+    date = payout[3] + "-" + String(month).padStart(2, "0") + "-" + payout[1].padStart(2, "0");
+  try { dateSerial_(date); } catch (_) { return null; }
+  if (![amount, beforeTax, deducted].every(Number.isFinite) || amount <= 0 || beforeTax <= 0 || deducted < 0 ||
+      amount > workspaceConfig_().limits.maximumAmount || !issuer || issuer.length > 150 || /^(?:Interest|Payout Date|Next payout date|ISIN)\s*:/i.test(issuer) ||
+      Math.round(beforeTax * 100) - Math.round(deducted * 100) !== Math.round(amount * 100)) return null;
+  return { amount, date, currency: "INR", merchant: "Bond interest — " + issuer, channel: "interest", direction: "credit",
+    details: "Bond: " + issuer + "\nInterest before TDS: INR " + beforeTax.toFixed(2) + "\nTDS deducted: INR " + deducted.toFixed(2) };
+}
+
 // Conservative format families: labelled card alerts and explicit UPI debit clauses.
 // Balances, statements, reminders and unknown formats never supply transaction amounts.
 function gmailParse_(email) {
@@ -3748,7 +3788,13 @@ function gmailParse_(email) {
     result.issue = "The email body could not be decoded. Open the original alert and enter its details manually.";
     return result;
   }
+  if (/\b(?:reminder|upcoming)\b/i.test(gmailHeader_(email, "Subject")) && /\b(?:will be|scheduled to be)\s+auto[- ]deducted\b/i.test(text))
+    return { ...result, ignore: true };
   if (/\b(failed|declined|unsuccessful|reversed|refund|statement|payment due|otp|one.time password)\b/i.test(text)) return result;
+  if (/Interest credited to your (?:Demat[- ]linked )?bank account\./i.test(text)) {
+    const interest = gmailInterestReceipt_(text);
+    return interest ? { sender, ...interest, issue: "" } : { ...result, channel: "interest", issue: "The interest receipt has missing, conflicting or invalid payout details. Check the original email." };
+  }
   let amount, merchant, date, last4, currency, channel;
   const card = text.match(/Transaction\s+Amount\s*:\s*(INR|USD|EUR|GBP|VND|Rs\.?|₹)\s*([\d,]+(?:\.\d{1,2})?)/i);
   const upi = text.match(/(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+is\s+debited\s+from\s+your\s+account\s+ending\s+(\d{4})\s+towards\s+VPA\s+[^\n]+?\(([^)]+)\)\s+on\s+([^\n.]+)/i);

@@ -302,6 +302,12 @@ If an older version showed **ScriptApp.newTrigger permission denied**, dismiss t
 
 Google creates an authorization app name from the Apps Script project details. Give your copied project a clear name such as **Kashlo — Personal Finance** by clicking its title in the Apps Script editor. Previously sent Google security emails are unchanged by a rename.
 
+### Bond interest received
+
+Create an **Income** description and category in Manage first. Then choose **Manage → Gmail imports → Add alert source**, select **Bond interest received** as the alert type, enter the genuine sender, and choose that income description. The category comes from its saved mapping. Select the receiving payment method and optionally an account as a label; these receipts need no account suffix and the app cannot verify the receiving bank from them.
+
+Supported receipts must explicitly say interest was credited and contain the net credit, Bond, Payout Date (`DD-MMM-YYYY`), Interest amount (Pre-TDS), and TDS deducted. Kashlo checks gross minus TDS against the net credit. The income transaction uses the net amount and labelled payout date; notes preserve the issuer, gross interest, deducted tax and configured destination label. Upcoming instalment reminders are not payments. Missing or inconsistent fields need correction in Review. Repeat emails for a matching saved description, amount and date are held for checking instead of adding another transaction. This is cash-flow recording, not a tax calculation.
+
 ### Check Gmail scan history
 
 Open **Automation logs (below Manage)**. This read-only tab shows when each daily or manual scan started and finished, how many transactions were added, how many alerts need details in Review, skipped emails, and failures. The table lists each scan and its email outcomes, with reasons for skipped or failed emails and links to the original emails. The pending Review count is a snapshot of Gmail alerts at the end of that run, not a live total.

@@ -4447,7 +4447,7 @@
       function gmailManager() {
         const config = state.data?.gmailImports || { sources: [] };
         return '<section class="card"><div class="cardhead"><div><h2>Gmail imports</h2><p>Read transaction alerts from your own Gmail account. Imports appear in Review.</p></div><button class="button" id="addGmailSource">Add alert source</button></div>' +
-          '<p>Choose the payment method for each alert source. Account/app is optional: a bank alert often cannot identify the UPI app used. Only confirmed card and UPI debit formats can be added automatically; other formats need correction in Review.</p>' +
+          '<p>Choose the payment method for each alert source. Account/app is optional: a bank alert often cannot identify the UPI app used. Confirmed card/UPI debits and supported bond-interest receipts can be added automatically; other formats need correction in Review.</p>' +
           '<p>Gmail access is read-only. Kashlo does not send, delete or mark emails as read. Full email bodies are not stored in the workbook.</p>' +
           gmailPermissionMarkup('gmail') +
           '<form id="gmailSettings" aria-label="Gmail import settings"><div class="formgrid"><div class="field"><label for="gmailStart">Import alerts received from</label><input id="gmailStart" type="date" required value="' + esc(config.startDate || settings()?.defaultDate) + '"></div>' +
@@ -4460,7 +4460,7 @@
           (config.more ? '<p class="notice">More alerts are waiting. Scan now to continue, or let the next daily scan continue.</p>' : '') +
           (config.error ? '<p class="notice warning">' + esc(config.error) + '</p>' : '') +
           '<h3>Saved alert sources</h3>' + (config.sources.length ? config.sources.map((source, i) =>
-            '<article class="reviewitem"><div><h3>' + esc(source.method + ' · ' + (source.detail || 'ending ' + source.last4)) + '</h3><p>' + esc(source.sender + ' · ending ' + source.last4 + ' · ' + source.channel) + '</p></div><div class="reviewactions"><button class="button outline" data-edit-gmail="' + i + '">Edit source</button><button class="button outline" data-remove-gmail="' + i + '">Remove source</button></div></article>').join('') : '<p>No sources yet. Add a bank alert sender and the last four digits of the account/card.</p>') + '</section>';
+            '<article class="reviewitem"><div><h3>' + esc(source.method + ' · ' + (source.detail || (source.last4 ? 'ending ' + source.last4 : 'Interest receipts'))) + '</h3><p>' + esc(source.sender + (source.last4 ? ' · ending ' + source.last4 : '') + ' · ' + source.channel + (source.description ? ' · ' + source.description : '')) + '</p></div><div class="reviewactions"><button class="button outline" data-edit-gmail="' + i + '">Edit source</button><button class="button outline" data-remove-gmail="' + i + '">Remove source</button></div></article>').join('') : '<p>No sources yet. Add a bank alert sender and the last four digits of the account/card.</p>') + '</section>';
       }
       function openGmailDateScan() {
         const config = state.data.gmailImports, previous = config.manualScan;
@@ -4500,10 +4500,11 @@
           (existing && !methods.includes(existing.method) ? '<option selected disabled value="' + esc(existing.method) + '">' + esc(existing.method) + ' (removed)</option>' : '') +
           (methods.length ? selectOptions(methods, existing?.method || methods[0]) : '<option value="">Add a payment method in Manage first</option>') + '</select></div>' +
           '<div class="field"><label for="gmailDetail">Account / app (optional)</label><select id="gmailDetail"></select></div>' +
-          '<div class="field full"><label for="gmailSender">Bank alert sender email</label><input id="gmailSender" type="email" maxlength="160" required autocomplete="off" autocapitalize="none" spellcheck="false" value="' + esc(existing?.sender || '') + '"><small>Copy the actual sender address from a genuine transaction alert, not the display name.</small></div>' +
-          '<div class="field"><label for="gmailLast4">Last four digits</label><input id="gmailLast4" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required autocomplete="off" value="' + esc(existing?.last4 || '') + '"><small>Account/card suffix shown in the alert. Never enter the full number.</small></div>' +
+          '<div class="field full"><label for="gmailSender">Alert sender email</label><input id="gmailSender" type="email" maxlength="160" required autocomplete="off" autocapitalize="none" spellcheck="false" value="' + esc(existing?.sender || '') + '"><small>Copy the actual sender address from a genuine transaction alert, not the display name.</small></div>' +
+          '<div class="field" id="gmailLast4Field"><label for="gmailLast4">Last four digits</label><input id="gmailLast4" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required autocomplete="off" value="' + esc(existing?.last4 || '') + '"><small>Account/card suffix shown in the alert. Never enter the full number.</small></div>' +
           '<div class="field"><label for="gmailChannel">Alert type</label><select id="gmailChannel">' +
-          [['card', 'Card'], ['upi', 'UPI'], ['bank', 'Bank']].map(([value, label]) => '<option value="' + value + '"' + ((existing?.channel || 'card') === value ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></div></div>' +
+          [['card', 'Card'], ['upi', 'UPI'], ['bank', 'Bank'], ['interest', 'Bond interest received']].map(([value, label]) => '<option value="' + value + '"' + ((existing?.channel || 'card') === value ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></div>' +
+          '<div class="field full" id="gmailIncomeField" hidden><label for="gmailIncomeDescriptionTrigger">Income description (required)</label><input id="gmailIncomeDescription" type="hidden" value="' + esc(existing?.description || '') + '"><button type="button" class="transaction-multi-trigger" id="gmailIncomeDescriptionTrigger" aria-haspopup="dialog" aria-describedby="gmailIncomeHelp"><span>Choose an income description</span><span aria-hidden="true">⌄</span></button><small id="gmailIncomeHelp">Add a description under Manage → Descriptions → Income first. Its category will be used for each receipt. Bond names and tax details stay in Notes. These receipts may not show account digits; the selected account is a label, not verification.</small></div></div><p id="gmailSourceError" class="formerror" role="alert"></p>' +
           '<p>Account/app labels imported transactions; it does not filter which UPI app was used. Leave it blank if the alert does not identify the app.</p>' +
           '<p>Changes apply to future imports. Already recorded transactions stay unchanged.</p>' +
           gmailPermissionMarkup('gmailSource') + '<div class="modal-footer"><button type="button" class="button outline" id="cancelGmailSource">Cancel</button><button class="button" id="saveGmailSource">' + (editing ? 'Save changes' : 'Add source') + '</button></div></form></dialog>');
@@ -4522,18 +4523,41 @@
           else if (autoSuffix && suffix.value === autoSuffix) { suffix.value = ''; autoSuffix = ''; }
           const channel = details?.kind === 'card' ? 'card' : details?.kind === 'bank' ? 'bank' :
             method.toLowerCase() === 'upi' ? 'upi' : defaultAccountKind(method) === 'card' ? 'card' : defaultAccountKind(method) === 'bank' ? 'bank' : '';
-          if (channel) $('#gmailChannel').value = channel;
+          if (channel && $('#gmailChannel').value !== 'interest') $('#gmailChannel').value = channel;
+          updateChannel();
         };
+        const updateChannel = () => {
+          const interest = $('#gmailChannel').value === 'interest';
+          $('#gmailLast4Field').hidden = interest; $('#gmailLast4').required = !interest; $('#gmailLast4').disabled = interest;
+          $('#gmailIncomeField').hidden = !interest;
+          $('#gmailSourceError').textContent = '';
+          $('#gmailIncomeDescriptionTrigger').setAttribute('aria-invalid', 'false');
+          $('#gmailIncomeDescriptionTrigger').setAttribute('aria-describedby', 'gmailIncomeHelp');
+          syncSearchableChoice('gmailIncomeDescription', 'Income description');
+        };
+        $('#gmailChannel').onchange = updateChannel;
+        bindSearchableChoice('gmailIncomeDescription', 'Income description', () => (state.data.mappings.income || []).map(mapping => mapping.description));
+        $('#gmailIncomeDescription').onchange = () => { $('#gmailSourceError').textContent = ''; $('#gmailIncomeDescriptionTrigger').setAttribute('aria-invalid', 'false');
+          $('#gmailIncomeDescriptionTrigger').setAttribute('aria-describedby', 'gmailIncomeHelp'); };
         $("#gmailMethod").onchange = () => { populate(); prefillAccount(); };
         $('#gmailDetail').onchange = prefillAccount;
         populate(existing?.detail || '');
         if (!editing) prefillAccount();
+        updateChannel();
         $("#gmailSourceCheckPermissions").onclick = () => checkGmailPermissions("gmailSource");
         $("#gmailSourceForm").onsubmit = async event => {
           event.preventDefault();
           if (!event.target.reportValidity()) return;
+          const interest = $('#gmailChannel').value === 'interest', description = $('#gmailIncomeDescription').value;
+          if (interest && !description) {
+            $('#gmailSourceError').textContent = 'Choose a saved income description. Add one in Manage → Descriptions if needed.';
+            $('#gmailIncomeDescriptionTrigger').setAttribute('aria-invalid', 'true');
+            $('#gmailIncomeDescriptionTrigger').setAttribute('aria-describedby', 'gmailIncomeHelp gmailSourceError');
+            $('#gmailIncomeDescriptionTrigger').focus(); return;
+          }
           const source = { ...(editing ? { id: existing.id } : {}), method: $("#gmailMethod").value, detail: $("#gmailDetail").value,
-            sender: $("#gmailSender").value, last4: $("#gmailLast4").value, channel: $("#gmailChannel").value };
+            sender: $("#gmailSender").value, last4: interest ? '' : $("#gmailLast4").value, channel: $("#gmailChannel").value,
+            ...(interest ? { description } : {}) };
           const button = $("#saveGmailSource");
           if (button.disabled) return;
           button.disabled = true;

@@ -8694,3 +8694,81 @@ test('Gmail fills missing payment labels on an unaccepted scheduled entry and ke
   assert.equal(after.trip, 'Sample event');
   assert.ok(after.reviewNote.includes('Found in Gmail and automatic schedule'));
 });
+
+// Fictional interest receipt: no personal issuers, balances, account digits or email exports.
+const fictionalInterestReceipt = 'Hello Sample Customer,\n₹90.00\nInterest credited to your Demat-linked bank account.\nBond:\nExample issuer\nInterest:\nMonthly\nPayout Date:\n18-Nov-2026\nInterest amount(Pre-TDS)\n₹100.00\nTDS deducted\n₹10.00\nISIN\nEXAMPLE000001\nNext payout date\n18-Dec-2026\nTotal payout received till date\n₹900.00';
+function interestFixture() {
+  const f = gmailFixture();
+  const source = { ...f.source, channel: 'interest', last4: '', method: 'Bank transfer', detail: '', description: 'Sample salary' };
+  const workspace = JSON.parse(f.properties['kashlo:workspace:v1']);
+  workspace.gmailImports.sources = [source]; f.properties['kashlo:workspace:v1'] = JSON.stringify(workspace);
+  f.messages[0] = gmailAlert(fictionalInterestReceipt, { internalDate: String(Date.UTC(2026, 10, 20, 12)) });
+  return { ...f, source };
+}
+test('Bond-interest receipts use net credit and labelled payout date, not gross, total or next payout', () => {
+  const f = interestFixture(), parsed = f.api.gmailParse_(f.messages[0]);
+  assert.equal(parsed.amount, 90); assert.equal(parsed.date, '2026-11-18');
+  assert.equal(parsed.currency, 'INR'); assert.equal(parsed.direction, 'credit'); assert.equal(parsed.channel, 'interest');
+  assert.equal(parsed.last4, undefined);
+  assert.match(parsed.merchant, /Example issuer/); assert.match(parsed.details, /before TDS: INR 100.00/);
+  assert.match(parsed.details, /deducted: INR 10.00/);
+  f.messages[0].payload.mimeType = 'text/html';
+  f.messages[0].payload.body.data = Array.from(Buffer.from(fictionalInterestReceipt.replace(/\n/g, '<br>')));
+  assert.equal(f.api.gmailParse_(f.messages[0]).amount, 90);
+});
+test('Interest parsing rejects inconsistent tax math, invalid dates, duplicate fields and SIP reminders', () => {
+  const f = interestFixture();
+  for (const text of [fictionalInterestReceipt.replace('₹90.00', '₹95.00'), fictionalInterestReceipt.replace('18-Nov-2026', '31-Nov-2026'),
+    fictionalInterestReceipt + '\nPayout Date:\n19-Nov-2026', fictionalInterestReceipt + '\nTDS deducted\n₹10.00',
+    fictionalInterestReceipt.replace('₹100.00', '₹1,00.00'), fictionalInterestReceipt.replace('₹100.00', '₹100.001'), fictionalInterestReceipt.replace('Example issuer', ''), fictionalInterestReceipt.replace('Interest credited', 'Interest will be credited'),
+    'Your next Bond SIP instalment of ₹800.00 will be auto-deducted on 01 Jan. SIP Amount: ₹800.00']) {
+    const parsed = f.api.gmailParse_(gmailAlert(text));
+    assert.ok(parsed.issue); assert.equal(parsed.amount, undefined);
+  }
+  const spoof = gmailAlert(fictionalInterestReceipt);
+  spoof.payload.headers[1].value = 'mx.google.com; dmarc=fail header.from=example.test';
+  assert.match(f.api.gmailParse_(spoof).issue, /authenticated/);
+});
+test('Interest alerts use the chosen income description, preserve tax notes and need no account suffix', () => {
+  const f = interestFixture();
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  const entries = f.api.getData({ year: 2026 }).transactions.filter(t => t.notes.includes('Bond: Example issuer'));
+  assert.equal(entries.length, 1); assert.equal(entries[0].type, 'income'); assert.equal(entries[0].amount, 90);
+  assert.equal(entries[0].description, 'Sample salary'); assert.equal(entries[0].date, '2026-11-18');
+  assert.equal(entries[0].paymentMethod, ''); assert.equal(entries[0].paymentDetail, '');
+  assert.match(entries[0].notes, /Received via Bank transfer/); assert.match(entries[0].notes, /TDS deducted: INR 10.00/);
+  assert.ok(entries[0].issues.includes('Gmail import awaiting review'));
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.api.gmailRecords_(f.book).length, 1);
+});
+test('Duplicate payout emails do not add a second income transaction and missing mappings stay in Review', () => {
+  const f = interestFixture();
+  f.messages.push(gmailAlert(fictionalInterestReceipt, { id: 'fictionalInterest02', internalDate: f.messages[0].internalDate }));
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.api.getData({ year: 2026 }).transactions.filter(t => t.type === 'income').length, 1);
+  assert.match(f.api.gmailSnapshot_(f.book).issues[0].issue, /already exists/);
+  const g = interestFixture(), workspace = JSON.parse(g.properties['kashlo:workspace:v1']);
+  workspace.gmailImports.sources[0].description = 'Removed description';
+  g.properties['kashlo:workspace:v1'] = JSON.stringify(workspace);
+  g.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(g.api.gmailRecords_(g.book)[0].status, 'Issue');
+});
+test('Interest-source settings validate the selected income mapping and restrict empty suffixes to interest', () => {
+  const f = interestFixture();
+  const input = { requestId: 'interest_settings', workspaceRevision: 1, version: 1, enabled: true,
+    startDate: '2026-11-01', sources: [f.source] };
+  f.api.saveGmailImports(input);
+  assert.equal(f.api.gmailSettings_().sources[0].description, 'Sample salary');
+  for (const changes of [{ description: '' }, { description: 'Sample appliance' }, { last4: '4321' }, { channel: 'bank' }])
+    assert.throws(() => f.api.saveGmailImports({ ...input, requestId: 'invalid_interest_' + Object.keys(changes)[0] + JSON.stringify(changes).length,
+      version: 2, sources: [{ ...f.source, ...changes }] }));
+});
+
+test('Clearly labelled upcoming instalment reminders are skipped without creating a receipt or Review item', () => {
+  const f = interestFixture();
+  f.messages[0] = gmailAlert('Your next Bond SIP instalment of INR 800.00 will be auto-deducted on 01 Jan.');
+  f.messages[0].payload.headers.push({ name: 'Subject', value: 'Reminder: Upcoming SIP instalment' });
+  f.api.scanGmailImports({ workspaceRevision: 1 });
+  assert.equal(f.api.gmailRecords_(f.book).length, 0);
+  assert.equal(f.api.gmailSnapshot_(f.book).issueCount, 0);
+});

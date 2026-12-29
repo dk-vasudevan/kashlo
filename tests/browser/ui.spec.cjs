@@ -1851,3 +1851,42 @@ test('Date-range scan continuation retains its range and cancellation makes no r
   await expect(page.locator('dialog:modal')).toHaveCount(0);
   expect(await page.evaluate(() => __calls.filter(c => c.method === 'scanGmailImports').length)).toBe(0);
 });
+
+test('Interest alert setup uses an income picker without requiring bank digits', async ({ page }) => {
+  await navigate(page, 'payments'); await page.locator('[data-manage="gmail"]').click();
+  await page.locator('#addGmailSource').click();
+  await page.locator('#gmailMethod').selectOption('Bank transfer');
+  await page.locator('#gmailSender').fill('receipts@example.test');
+  await page.locator('#gmailChannel').selectOption('interest');
+  await expect(page.locator('#gmailLast4')).toBeHidden();
+  await expect(page.locator('#gmailLast4')).toBeDisabled();
+  await page.locator('#saveGmailSource').click();
+  await expect(page.locator('#gmailSourceError')).toContainText('Choose a saved income description');
+  await expect(page.locator('#gmailIncomeDescriptionTrigger')).toBeFocused();
+  await page.locator('#gmailIncomeDescriptionTrigger').click();
+  await page.getByRole('radio', { name: 'Sample salary', exact: true }).check();
+  await page.locator('#choiceApply').click();
+  await expect(page.locator('#gmailSourceForm')).toBeVisible();
+  await page.locator('#saveGmailSource').click();
+  await expect.poll(() => page.evaluate(() => __calls.filter(c => c.method === 'saveGmailImports').length)).toBe(1);
+  const call = await page.evaluate(() => __calls.find(c => c.method === 'saveGmailImports'));
+  expect(call.args.sources[0]).toMatchObject({ channel: 'interest', last4: '', description: 'Sample salary', sender: 'receipts@example.test' });
+});
+test('Editing an interest source preserves its description and alert type when the account changes', async ({ page }) => {
+  await page.evaluate(() => {
+    state.data.paymentOptions['Bank transfer'] = ['Sample bank'];
+    state.data.gmailImports = { sources: [{ id: 'sample-interest-source', method: 'Bank transfer', detail: '', sender: 'receipts@example.test',
+      last4: '', channel: 'interest', description: 'Sample salary' }], enabled: false, version: 1 };
+  });
+  await navigate(page, 'payments'); await page.locator('[data-manage="gmail"]').click();
+  await page.locator('[data-edit-gmail="0"]').click();
+  await expect(page.locator('#gmailIncomeDescriptionTrigger')).toContainText('Sample salary');
+  await expect(page.locator('#gmailLast4')).toBeHidden();
+  await page.locator('#gmailDetail').selectOption('Sample bank');
+  await expect(page.locator('#gmailChannel')).toHaveValue('interest');
+  await page.locator('#gmailIncomeDescriptionTrigger').click(); await page.locator('#choiceCancel').click();
+  await expect(page.locator('#gmailIncomeDescription')).toHaveValue('Sample salary');
+  await page.locator('#gmailChannel').selectOption('bank');
+  await expect(page.locator('#gmailLast4')).toBeVisible(); await expect(page.locator('#gmailLast4')).toBeEnabled();
+  await expect(page.locator('#gmailIncomeField')).toBeHidden();
+});
